@@ -16,9 +16,11 @@ def env_list(name, default=""):
     return [x.strip() for x in env(name, default).split(",") if x.strip()]
 
 
-SECRET_KEY = env("DJANGO_SECRET_KEY", required=True)
-DEBUG = env("DJANGO_DEBUG", "0") == "1"
-ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1")
+# Zero-config development defaults. Production deployments should override
+# these through environment variables (see .env.example).
+SECRET_KEY = env("DJANGO_SECRET_KEY", "dev-only-secret-key-change-before-production-1234567890")
+DEBUG = env("DJANGO_DEBUG", "1") == "1"
+ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "*")
 
 INSTALLED_APPS = [
     "daphne",
@@ -75,16 +77,16 @@ WSGI_APPLICATION = "config.wsgi.application"
 ASGI_APPLICATION = "config.asgi.application"
 
 # --- Database ---
-if env("DB_ENGINE", "postgres") == "sqlite":
+if env("DB_ENGINE", "sqlite") == "sqlite":
     DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": BASE_DIR / "db.sqlite3"}}
 else:
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.postgresql",
-            "NAME": env("POSTGRES_DB", required=True),
-            "USER": env("POSTGRES_USER", required=True),
-            "PASSWORD": env("POSTGRES_PASSWORD", required=True),
-            "HOST": env("POSTGRES_HOST", "db"),
+            "NAME": env("POSTGRES_DB", "examguard"),
+            "USER": env("POSTGRES_USER", "examguard"),
+            "PASSWORD": env("POSTGRES_PASSWORD", "examguard"),
+            "HOST": env("POSTGRES_HOST", "localhost"),
             "PORT": env("POSTGRES_PORT", "5432"),
             "CONN_MAX_AGE": 60,
         }
@@ -92,7 +94,7 @@ else:
 
 # --- Redis: channel layer, cache, Celery ---
 REDIS_URL = env("REDIS_URL", "redis://redis:6379/0")
-if env("CHANNEL_LAYER", "redis") == "memory":
+if env("CHANNEL_LAYER", "memory") == "memory":
     CHANNEL_LAYERS = {"default": {"BACKEND": "channels.layers.InMemoryChannelLayer"}}
     CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 else:
@@ -141,8 +143,14 @@ SPECTACULAR_SETTINGS = {
 }
 
 # --- CORS / CSRF: explicit origins only, never wildcard ---
-CORS_ALLOWED_ORIGINS = env_list("CORS_ALLOWED_ORIGINS", "http://localhost:5173")
-CSRF_TRUSTED_ORIGINS = env_list("CSRF_TRUSTED_ORIGINS", "http://localhost:5173")
+CORS_ALLOWED_ORIGINS = env_list(
+    "CORS_ALLOWED_ORIGINS",
+    "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000",
+)
+CSRF_TRUSTED_ORIGINS = env_list(
+    "CSRF_TRUSTED_ORIGINS",
+    "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000",
+)
 
 # --- Security headers / cookies ---
 SESSION_COOKIE_SECURE = not DEBUG
@@ -161,9 +169,14 @@ USE_TZ = True
 
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
+staticfiles_backend = (
+    "django.contrib.staticfiles.storage.StaticFilesStorage"
+    if DEBUG
+    else "whitenoise.storage.CompressedManifestStaticFilesStorage"
+)
 STORAGES = {
     "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
-    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
+    "staticfiles": {"BACKEND": staticfiles_backend},
 }
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
@@ -176,5 +189,5 @@ CELERY_BEAT_SCHEDULE["purge-old-monitoring-events"] = {"task": "monitoring.tasks
 
 # Reverse proxies in front of the app whose X-Forwarded-For entries may be trusted (0 = use the socket address).
 TRUSTED_PROXY_COUNT = int(env("TRUSTED_PROXY_COUNT", "0"))
-CELERY_TASK_ALWAYS_EAGER = env("CELERY_EAGER", "0") == "1"  # tests only
+CELERY_TASK_ALWAYS_EAGER = env("CELERY_EAGER", "1") == "1"  # zero-config development default
 CELERY_TASK_EAGER_PROPAGATES = True

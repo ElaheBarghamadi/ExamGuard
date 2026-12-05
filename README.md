@@ -12,7 +12,7 @@
 
 ## سریع‌ترین روش اجرا (Development)
 
-این حالت از **SQLite + Channel Layer حافظه‌ای + Celery Eager** استفاده می‌کند؛ بنابراین فقط یک Process لازم است.
+این حالت از **SQLite + Channel Layer حافظه‌ای + Celery Eager** استفاده می‌کند؛ بنابراین فقط یک Process لازم است. **هیچ متغیر محیطی یا فایل `.env` لازم نیست.**
 
 ### Linux / macOS
 
@@ -21,7 +21,6 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 
-export DJANGO_SETTINGS_MODULE=config.dev_settings
 python manage.py migrate
 python manage.py createsuperuser
 python manage.py runserver
@@ -40,7 +39,6 @@ python -m venv .venv
 .venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 
-$env:DJANGO_SETTINGS_MODULE="config.dev_settings"
 python manage.py migrate
 python manage.py createsuperuser
 python manage.py runserver
@@ -83,7 +81,7 @@ make check
 
 ## اجرا با Docker Compose
 
-این روش مناسب Production یا تیم است و سرویس‌های زیر را بالا می‌آورد:
+این روش برای اجرای یکپارچهٔ PostgreSQL و Redis مناسب است و سرویس‌های زیر را بالا می‌آورد. مقادیر پیش‌فرض برای Development هستند؛ پیش از Production حتماً Secret و Password را تغییر دهید.
 
 - `web`: Django + Daphne
 - `db`: PostgreSQL
@@ -92,10 +90,10 @@ make check
 - `beat`: Celery Beat
 
 ```bash
-cp .env.example .env
-# فایل .env را ویرایش کنید؛ حداقل SECRET_KEY و POSTGRES_PASSWORD را تغییر دهید.
 docker compose up --build
 ```
+
+همهٔ مقادیر پیش‌فرض داخل `docker-compose.yml` قرار دارند و نیازی به `.env` نیست. برای Production می‌توانید `.env.example` را به `.env` کپی و مقادیر امن قرار دهید.
 
 سپس:
 
@@ -125,19 +123,19 @@ docker compose down
 
 | فایل | کاربرد | دیتابیس | Redis/Celery |
 |---|---|---|---|
-| `config/dev_settings.py` | اجرای محلی بدون تنظیمات پیچیده | SQLite | Memory + Eager |
+| `config/settings.py` | اجرای پیش‌فرض بدون Environment | SQLite | Memory + Eager |
+| `config/dev_settings.py` | تنظیمات صریح Development | SQLite | Memory + Eager |
 | `config/test_settings.py` | pytest و تست‌های خودکار | SQLite | Memory + Eager |
-| `config/settings.py` | Production/Docker | PostgreSQL | Redis + Worker |
 
-در Production حتماً از `config.settings` استفاده کنید و متغیرهای محیطی را از `.env.example` تنظیم کنید.
+برای Production باید Secret و Password امن قرار دهید و دیتابیس PostgreSQL و Redis را با متغیرهای محیطی فعال کنید؛ `.env.example` نمونهٔ مقادیر است.
 
 ## ساختار پروژه
 
 ```text
 ExamGuard/
 ├── config/                 # تنظیمات، URL، ASGI و Celery
-│   ├── settings.py         # تنظیمات Production
-│   ├── dev_settings.py     # تنظیمات اجرای سریع محلی
+│   ├── settings.py         # تنظیمات پیش‌فرض Zero-Config
+│   ├── dev_settings.py     # تنظیمات صریح Development
 │   └── test_settings.py    # تنظیمات تست
 ├── accounts/               # کاربران، نقش‌ها و احراز هویت
 ├── organizations/          # سازمان‌ها و سطح دسترسی
@@ -160,24 +158,25 @@ ExamGuard/
 
 ## رفع خطاهای رایج
 
-### `Missing required environment variable: DJANGO_SECRET_KEY`
+### اجرای بدون Environment
 
-یعنی دارید از `config.settings` بدون Environment اجرا می‌کنید. برای اجرای محلی از `config.dev_settings` استفاده کنید:
+از این پس همهٔ دستورها بدون متغیر محیطی کار می‌کنند:
 
 ```bash
-DJANGO_SETTINGS_MODULE=config.dev_settings python manage.py runserver
+python manage.py migrate
+python manage.py runserver
 ```
 
 ### خطای Static Manifest
 
-در Development از `config.dev_settings` استفاده کنید. در Production باید Static Files جمع‌آوری شوند؛ Dockerfile این کار را خودکار انجام می‌دهد.
+در حالت پیش‌فرض `DEBUG=1` است و Static Files مستقیماً سرو می‌شوند. در Production باید Static Files جمع‌آوری شوند؛ Dockerfile این کار را خودکار انجام می‌دهد.
 
 ### پورت `8000` اشغال است
 
 پورت دیگری انتخاب کنید:
 
 ```bash
-DJANGO_SETTINGS_MODULE=config.dev_settings python manage.py runserver 8001
+python manage.py runserver 8001
 ```
 
 ### WebSocket در Production کار نمی‌کند
