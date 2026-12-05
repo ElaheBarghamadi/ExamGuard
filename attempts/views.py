@@ -97,6 +97,9 @@ class SubmitView(_OwnAttempt):
     def post(self, request, pk):
         attempt = self.get_attempt(request, pk)
         if attempt.status == AttemptStatus.IN_PROGRESS:
+            # A submit arriving after the server deadline is an expiry, not a
+            # valid on-time submission.
+            services.ensure_active(attempt)
             attempt = services.finalize(attempt, AttemptStatus.SUBMITTED)
             record(request.user, "attempt.submitted", request=request, target=attempt)
         return Response(services.attempt_payload(attempt))

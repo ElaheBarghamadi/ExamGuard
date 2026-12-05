@@ -8,6 +8,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from accounts.permissions import IsInstructor, IsStudent
+from attempts import services as attempt_services
 from attempts.models import Attempt, AttemptStatus
 from network_intelligence import services as net
 from risk_engine.models import RiskAssessment
@@ -59,6 +60,11 @@ class IngestEventsView(_StudentAttempt):
 class AttemptTicketView(_StudentAttempt):
     def post(self, request, pk):
         attempt = self.attempt(request, pk)
+        if attempt.status == AttemptStatus.IN_PROGRESS:
+            try:
+                attempt_services.ensure_active(attempt)
+            except attempt_services.AttemptError as exc:
+                return Response({"code": exc.code, "detail": exc.message}, status=exc.status)
         if attempt.status != AttemptStatus.IN_PROGRESS:
             return Response({"code": "attempt_closed", "detail": "آزمون بسته شده است."}, status=409)
         token = services.issue_ticket({"kind": "attempt", "attempt_id": str(attempt.id), "user_id": str(request.user.id)})

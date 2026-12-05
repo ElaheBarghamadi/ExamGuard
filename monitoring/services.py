@@ -5,6 +5,7 @@ from datetime import timedelta
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.core.cache import cache
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from attempts.models import Attempt, AttemptStatus
@@ -88,12 +89,17 @@ def attempt_info(attempt_id):
     a = Attempt.objects.select_related("student").filter(pk=attempt_id).first()
     if a is None:
         return None
-    return {"exam_id": str(a.exam_id), "student_name": a.student.full_name, "status": a.status}
+    return {"exam_id": str(a.exam_id), "student_name": a.student.full_name, "status": a.status, "open": _is_open(a)}
+
+
+def _is_open(attempt) -> bool:
+    """An in-progress attempt accepts live traffic only through the server grace period."""
+    return attempt.status == AttemptStatus.IN_PROGRESS and timezone.now() < attempt.expires_at + GRACE
 
 
 def _accepting(attempt) -> bool:
     if attempt.status == AttemptStatus.IN_PROGRESS:
-        return True
+        return _is_open(attempt)
     return bool(attempt.submitted_at and timezone.now() - attempt.submitted_at < GRACE)
 
 
@@ -143,11 +149,20 @@ def ingest_events(attempt_id, raw_events) -> dict:
             occurred = now
         else:
             occurred = ts
-        ev = MonitoringEvent.objects.create(
-            exam_id=attempt.exam_id, attempt=attempt, student=attempt.student, client_event_id=cid,
-            event_type=v["event_type"], severity=severity, confidence=v["confidence"], source_module=module,
-            sequence=v["sequence"], client_timestamp=ts, occurred_at=occurred, metadata=meta,
-        )
+        try:
+            with transaction.atomic():
+                ev = MonitoringEvent.objects.create(
+                    exam_id=attempt.exam_id, attempt=attempt, student=attempt.student, client_event_id=cid,
+                    event_type=v["event_type"], severity=severity, confidence=v["confidence"], source_module=module,
+                    sequence=v["sequence"], client_timestamp=ts, occurred_at=occurred, metadata=meta,
+                )
+        except IntegrityError:
+            # A concurrent replay may have inserted this idempotency key after
+            # the existence check above. Treat that as a duplicate, not a 500.
+            if not MonitoringEvent.objects.filter(attempt=attempt, client_event_id=cid).exists():
+                raise
+            result["duplicates"].append(str(cid))
+            continue
         result["accepted"].append(str(cid))
         result["new_events"].append(event_payload(ev))
     if result["accepted"]:
@@ -162,7 +177,7 @@ def record_server_event(attempt_id, event_type, metadata=None, confidence=1.0, s
     """Server-originated event (websocket dropped, IP change, behavioural analysis...). Severity comes from EVENT_META.
     Returns the payload, or None if the attempt is closed and require_open is set."""
     attempt = Attempt.objects.select_related("student").get(pk=attempt_id)
-    if require_open and attempt.status != AttemptStatus.IN_PROGRESS:
+    if require_open and not _is_open(attempt):
         return None
     severity, _ = EVENT_META[event_type]
     ev = MonitoringEvent.objects.create(

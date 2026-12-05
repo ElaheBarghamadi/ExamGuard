@@ -89,12 +89,16 @@ def start_attempt(exam_id, student, access_code="", consent_version=""):
 
 def ensure_active(attempt):
     if attempt.status == AttemptStatus.IN_PROGRESS and _is_expired(attempt):
-        finalize(attempt, AttemptStatus.EXPIRED)
+        # finalize() reloads and locks the row, so use its returned instance;
+        # otherwise the stale in-memory instance still says "in_progress".
+        attempt = finalize(attempt, AttemptStatus.EXPIRED)
     if attempt.status != AttemptStatus.IN_PROGRESS:
         raise AttemptError("attempt_closed", 409, "زمان آزمون به پایان رسیده یا آزمون ثبت شده است.")
 
 
 def save_answer(attempt, data):
+    # Expiry finalization must commit before AttemptError is raised; therefore
+    # the answer/revision write gets its own narrower transaction below.
     ensure_active(attempt)
     q = Question.objects.filter(pk=data["question"], exam_id=attempt.exam_id).first()
     if q is None:
@@ -112,18 +116,19 @@ def save_answer(attempt, data):
         if len(text) > MAX_TEXT:
             raise AttemptError("too_long", 400, "پاسخ بیش از حد طولانی است.")
         fields["text_value"] = text
-    prev = Answer.objects.filter(attempt=attempt, question=q).first()
-    changed = False
-    if prev is not None and q.type == QuestionType.MCQ:
-        changed = prev.selected_choice_id is not None and prev.selected_choice_id != fields["selected_choice_id"]
-    elif prev is not None and q.type == QuestionType.TRUE_FALSE:
-        changed = prev.bool_value is not None and prev.bool_value != fields["bool_value"]
-    Answer.objects.update_or_create(attempt=attempt, question=q, defaults=fields)
-    has_value = bool(fields.get("selected_choice_id") or fields.get("bool_value") is not None or fields.get("text_value", "").strip())
-    had_value = prev is not None and bool(prev.selected_choice_id or prev.bool_value is not None or prev.text_value.strip())
-    first = has_value and not had_value
-    if first or changed:
-        AnswerRevision.objects.create(attempt=attempt, question=q, is_first=first, is_change=changed)
+    with transaction.atomic():
+        prev = Answer.objects.filter(attempt=attempt, question=q).first()
+        changed = False
+        if prev is not None and q.type == QuestionType.MCQ:
+            changed = prev.selected_choice_id is not None and prev.selected_choice_id != fields["selected_choice_id"]
+        elif prev is not None and q.type == QuestionType.TRUE_FALSE:
+            changed = prev.bool_value is not None and prev.bool_value != fields["bool_value"]
+        Answer.objects.update_or_create(attempt=attempt, question=q, defaults=fields)
+        has_value = bool(fields.get("selected_choice_id") or fields.get("bool_value") is not None or fields.get("text_value", "").strip())
+        had_value = prev is not None and bool(prev.selected_choice_id or prev.bool_value is not None or prev.text_value.strip())
+        first = has_value and not had_value
+        if first or changed:
+            AnswerRevision.objects.create(attempt=attempt, question=q, is_first=first, is_change=changed)
 
 
 def _auto_points(q, a):

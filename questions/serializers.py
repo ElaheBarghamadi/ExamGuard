@@ -1,5 +1,6 @@
 from decimal import Decimal
 
+from django.db import transaction
 from rest_framework import serializers
 
 from .models import Choice, Question, QuestionType
@@ -41,7 +42,7 @@ class QuestionSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError({"tf_answer": "پاسخ صحیح الزامی است."})
         elif qtype == QuestionType.SHORT:
             answers = attrs.get("accepted_answers", getattr(self.instance, "accepted_answers", []))
-            if not answers or not all(isinstance(a, str) and a.strip() for a in answers):
+            if not isinstance(answers, list) or not answers or not all(isinstance(a, str) and a.strip() for a in answers):
                 raise serializers.ValidationError({"accepted_answers": "حداقل یک پاسخ پذیرفته‌شده لازم است."})
         return attrs
 
@@ -53,6 +54,7 @@ class QuestionSerializer(serializers.ModelSerializer):
             attrs.pop("accepted_answers", None)
         return attrs
 
+    @transaction.atomic
     def create(self, validated_data):
         choices = validated_data.pop("choices", [])
         validated_data = self._clean(validated_data, validated_data["type"])
@@ -61,6 +63,7 @@ class QuestionSerializer(serializers.ModelSerializer):
             Choice.objects.bulk_create([Choice(question=question, order=i, **c) for i, c in enumerate(choices)])
         return question
 
+    @transaction.atomic
     def update(self, instance, validated_data):
         choices = validated_data.pop("choices", None)
         validated_data = self._clean(validated_data, instance.type)

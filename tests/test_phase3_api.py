@@ -111,13 +111,17 @@ def test_exam_risk_config_is_validated_and_applied():
     instructor, student, eid = make_env()
     bad = instructor.patch(f"/api/v1/exams/{eid}/", {"risk_config": {"weights": {"NOPE": 5}}}, format="json")
     assert bad.status_code in (400, 409)
+    bad_shape = instructor.patch(f"/api/v1/exams/{eid}/", {"risk_config": {"weights": []}}, format="json")
+    assert bad_shape.status_code == 400
     exam = instructor.post("/api/v1/exams/", {"title": "C", "duration_minutes": 10, "monitoring_mode": "browser",
                                               "risk_config": {"thresholds": {"medium": 1, "high": 2}}}, format="json")
     assert exam.status_code == 201
     instructor.post(f"/api/v1/exams/{exam.data['id']}/questions/", {"type": "true_false", "text": "q", "points": "1", "tf_answer": True}, format="json")
     instructor.post(f"/api/v1/exams/{exam.data['id']}/publish/")
     aid = start(student, exam.data["id"]).data["id"]
-    post_events(student, aid, [ev("FACE_OUT_OF_FRAME")])
+    # The event weight is 2 and confidence scales the score, so use full
+    # confidence to reach the configured high threshold exactly.
+    post_events(student, aid, [ev("FACE_OUT_OF_FRAME", confidence=1.0)])
     assert RiskAssessment.objects.get(attempt_id=aid).level == "high"
 
 

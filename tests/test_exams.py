@@ -147,6 +147,29 @@ def test_server_timer_rejects_late_answers_and_autosubmits(instructor, student):
     assert Attempt.objects.get(pk=attempt["id"]).status == AttemptStatus.EXPIRED
 
 
+def test_late_submit_expires_attempt_instead_of_accepting_it(instructor, student):
+    eid = build_exam(instructor)
+    attempt = student.post(f"/api/v1/student/exams/{eid}/start/", {}, format="json").data
+    Attempt.objects.filter(pk=attempt["id"]).update(expires_at=timezone.now() - timedelta(minutes=1))
+
+    r = student.post(f"/api/v1/attempts/{attempt['id']}/submit/")
+
+    assert r.status_code == 409 and r.data["code"] == "attempt_closed"
+    saved = Attempt.objects.get(pk=attempt["id"])
+    assert saved.status == AttemptStatus.EXPIRED
+    assert saved.submitted_at <= saved.expires_at
+
+
+def test_short_question_rejects_non_list_accepted_answers(instructor):
+    eid = instructor.post("/api/v1/exams/", exam_payload(), format="json").data["id"]
+    r = instructor.post(
+        f"/api/v1/exams/{eid}/questions/",
+        {"type": "short", "text": "x", "points": "1", "accepted_answers": "book"},
+        format="json",
+    )
+    assert r.status_code == 400
+
+
 def test_celery_task_finalizes_abandoned_attempts(instructor, student):
     eid = build_exam(instructor)
     attempt = student.post(f"/api/v1/student/exams/{eid}/start/", {}, format="json").data

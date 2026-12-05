@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.core.cache import cache
+from django.db import transaction
 
 from attempts.models import Attempt
 from audit.services import record
@@ -44,7 +45,11 @@ def recalculate(attempt_id):
     return obj
 
 
+@transaction.atomic
 def review_event(event, reviewer, new_status, note="", request=None):
+    # Serialize concurrent reviews and keep the immutable review log in sync
+    # with the event's current status.
+    event = MonitoringEvent.objects.select_for_update().get(pk=event.pk)
     old = event.review_status
     EventReview.objects.create(event=event, reviewer=reviewer, old_status=old, new_status=new_status, note=note)
     MonitoringEvent.objects.filter(pk=event.pk).update(review_status=new_status)

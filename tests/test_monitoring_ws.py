@@ -1,5 +1,6 @@
 import asyncio
 import uuid
+from datetime import timedelta
 
 import pytest
 from asgiref.sync import sync_to_async
@@ -8,6 +9,7 @@ from channels.testing import WebsocketCommunicator
 from django.utils import timezone
 
 from accounts.models import Role
+from attempts.models import Attempt
 from config.asgi import application
 from monitoring.models import MonitoringEvent
 from tests.helpers import client_for, make_user
@@ -67,6 +69,16 @@ async def test_ticket_is_single_use_and_bound_to_its_attempt(env):
     t2 = await sync_to_async(env["student_ticket"])()
     wrong = comm(f"/ws/attempts/{uuid.uuid4()}/events/?ticket={t2}")
     assert (await wrong.connect())[0] is False
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_preissued_ticket_cannot_connect_after_attempt_expires(env):
+    t = await sync_to_async(env["student_ticket"])()
+    await database_sync_to_async(Attempt.objects.filter(pk=env["aid"]).update)(
+        expires_at=timezone.now() - timedelta(minutes=1)
+    )
+    c = comm(f"/ws/attempts/{env['aid']}/events/?ticket={t}")
+    assert (await c.connect())[0] is False
 
 
 @pytest.mark.django_db(transaction=True)

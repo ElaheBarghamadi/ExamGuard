@@ -109,6 +109,20 @@ def test_events_rejected_after_attempt_closed():
     assert r.status_code == 409
 
 
+def test_expired_in_progress_attempt_rejects_events_and_ws_tickets():
+    _, student, eid = make_env()
+    aid = start(student, eid).data["id"]
+    Attempt.objects.filter(pk=aid).update(expires_at=timezone.now() - timedelta(minutes=1))
+
+    events = student.post(f"/api/v1/attempts/{aid}/events/", {"events": [ev()]}, format="json")
+    ticket = student.post(f"/api/v1/attempts/{aid}/ws-ticket/")
+
+    assert events.status_code == 409 and events.data["code"] == "attempt_closed"
+    assert ticket.status_code == 409 and ticket.data["code"] == "attempt_closed"
+    assert Attempt.objects.get(pk=aid).status == "expired"
+    assert not MonitoringEvent.objects.filter(attempt_id=aid).exists()
+
+
 def test_authorization_boundaries():
     instructor, student, eid = make_env()
     aid = start(student, eid).data["id"]

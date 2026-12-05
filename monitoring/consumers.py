@@ -44,7 +44,7 @@ class AttemptEventsConsumer(_TicketedConsumer):
         if not await self._authenticate("attempt_id", self.attempt_id):
             return await self.close(code=4401)
         info = await database_sync_to_async(services.attempt_info)(self.attempt_id)
-        if info is None or info["status"] != "in_progress":
+        if info is None or info["status"] != "in_progress" or not info["open"]:
             return await self.close(code=4404)
         self.exam_id = info["exam_id"]
         await self.accept()

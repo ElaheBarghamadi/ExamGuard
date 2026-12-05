@@ -73,10 +73,12 @@ def test_info_events_and_unknown_types_do_not_score():
     assert compute_risk([e("TAB_RETURNED", sev="info"), e("MONITORING_STARTED", sev="info")])["score"] == 0
 
 
-def test_duration_increases_points():
+def test_duration_increases_points_but_negative_metadata_cannot_reduce_them():
     short = compute_risk([e("FACE_NOT_DETECTED", meta={"duration_ms": 5000})])["score"]
     long_ = compute_risk([e("FACE_NOT_DETECTED", meta={"duration_ms": 60000})])["score"]
+    negative = compute_risk([e("FACE_NOT_DETECTED", meta={"duration_ms": -60000})])["score"]
     assert long_ > short
+    assert negative == DEFAULT_CONFIG["weights"]["FACE_NOT_DETECTED"]
 
 
 def test_score_capped_and_levels_follow_thresholds():
@@ -87,6 +89,12 @@ def test_score_capped_and_levels_follow_thresholds():
     assert compute_risk([e("FACE_OUT_OF_FRAME")], merge_config({"thresholds": {"medium": 5, "high": 50}}))["level"] == "low"
 
 
+def test_confidence_is_applied_before_threshold_comparison():
+    cfg = merge_config({"thresholds": {"medium": 1, "high": 2}})
+    assert compute_risk([e("FACE_OUT_OF_FRAME", conf=0.9)], cfg)["level"] == "medium"
+    assert compute_risk([e("FACE_OUT_OF_FRAME", conf=1.0)], cfg)["level"] == "high"
+
+
 def test_explanation_names_top_contributor_in_persian():
     r = compute_risk([e("MULTIPLE_FACES_DETECTED"), e("FACE_OUT_OF_FRAME", 60)])
     assert r["contributions"][0]["type"] == "MULTIPLE_FACES_DETECTED"
@@ -94,6 +102,8 @@ def test_explanation_names_top_contributor_in_persian():
 
 
 def test_config_validation():
+    assert raises(lambda: merge_config([]))
+    assert raises(lambda: merge_config({"weights": []}))
     assert raises(lambda: merge_config({"weights": {"NOPE": 1}}))
     assert raises(lambda: merge_config({"weights": {"FACE_NOT_DETECTED": 99}}))
     assert raises(lambda: merge_config({"weights": {"FACE_NOT_DETECTED": True}}))

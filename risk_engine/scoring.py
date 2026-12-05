@@ -40,16 +40,20 @@ DISCLAIMER = "این امتیاز فقط برای اولویت‌بندی برر
 def merge_config(overrides=None):
     """Validate instructor overrides (weights/thresholds only) and merge over defaults. Raises ValueError."""
     cfg = deepcopy(DEFAULT_CONFIG)
-    if not overrides:
+    if overrides is None:
         return cfg
     if not isinstance(overrides, dict) or set(overrides) - {"weights", "thresholds"}:
         raise ValueError("Only 'weights' and 'thresholds' can be configured.")
-    for k, v in (overrides.get("weights") or {}).items():
-        if k not in cfg["weights"]:
-            raise ValueError(f"Unknown event type: {k}")
-        if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 30:
-            raise ValueError("Weights must be numbers between 0 and 30.")
-        cfg["weights"][k] = v
+    weights = overrides.get("weights")
+    if weights is not None:
+        if not isinstance(weights, dict):
+            raise ValueError("Weights must be an object keyed by event type.")
+        for k, v in weights.items():
+            if k not in cfg["weights"]:
+                raise ValueError(f"Unknown event type: {k}")
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 30:
+                raise ValueError("Weights must be numbers between 0 and 30.")
+            cfg["weights"][k] = v
     th = overrides.get("thresholds")
     if th is not None:
         if not isinstance(th, dict) or set(th) - {"medium", "high"}:
@@ -63,7 +67,9 @@ def merge_config(overrides=None):
 
 def _duration_factor(meta):
     ms = (meta or {}).get("duration_ms") or (meta or {}).get("away_ms") or 0
-    return 1 + min(1.0, float(ms) / 60000) if isinstance(ms, (int, float)) else 1.0
+    # Metadata is client-supplied. Negative durations must never reduce an
+    # event's base weight; only genuine non-negative duration can increase it.
+    return 1 + min(1.0, max(0.0, float(ms)) / 60000) if isinstance(ms, (int, float)) else 1.0
 
 
 def level_for(score, cfg):
