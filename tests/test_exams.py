@@ -2,10 +2,12 @@ from datetime import timedelta
 
 import pytest
 from django.utils import timezone
+from rest_framework.test import APIClient
 
-from accounts.models import Role
+from accounts.models import Role, User
 from attempts.models import Attempt, AttemptStatus
 from attempts.tasks import auto_submit_expired
+from organizations.models import Organization
 from tests.helpers import client_for, make_user
 
 pytestmark = pytest.mark.django_db
@@ -122,6 +124,10 @@ def test_resume_returns_same_attempt_and_max_attempts_enforced(instructor, stude
 
 def test_access_code_and_window_enforced(instructor, student):
     eid = build_exam(instructor, access_code="s3cret")
+    row = student.get("/api/v1/student/exams/").data[0]
+    assert row["status"] == "published"
+    assert row["question_count"] == 4
+    assert row["requires_code"] is True
     assert student.post(f"/api/v1/student/exams/{eid}/start/", {"access_code": "nope"}, format="json").status_code == 403
     assert student.post(f"/api/v1/student/exams/{eid}/start/", {"access_code": "s3cret"}, format="json").status_code == 201
     future = (timezone.now() + timedelta(days=1)).isoformat()
@@ -211,3 +217,72 @@ def test_instructor_dashboard_counts(instructor, student):
     student.post(f"/api/v1/student/exams/{eid}/start/", {}, format="json")
     d = instructor.get("/api/v1/instructor/dashboard/").data
     assert d["exams"]["total"] == 2 and d["exams"]["published"] == 1 and d["attempts"]["in_progress"] == 1
+
+
+def test_share_link_is_signed_public_and_never_leaks_access_code(instructor, student):
+    eid = build_exam(instructor, access_code="s3cret")
+    denied = student.post(f"/api/v1/exams/{eid}/share-link/")
+    assert denied.status_code == 403
+
+    share = instructor.post(f"/api/v1/exams/{eid}/share-link/")
+    assert share.status_code == 200, share.content
+    assert share.data["requires_code"] is True
+    assert share.data["access_code"] == "s3cret"
+    assert f"/#/join/{share.data['token']}" in share.data["url"]
+
+    public = APIClient().get(f"/api/v1/shared-exams/{share.data['token']}/")
+    assert public.status_code == 200, public.content
+    assert public.data["id"] == eid
+    assert public.data["requires_code"] is True
+    assert "access_code" not in public.data
+    assert "s3cret" not in str(public.data)
+    assert "questions" not in public.data and "attempts" not in public.data
+    assert student.post(
+        f"/api/v1/student/exams/{eid}/start/", {"access_code": "wrong"}, format="json"
+    ).status_code == 403
+    assert student.post(
+        f"/api/v1/student/exams/{eid}/start/", {"access_code": "s3cret"}, format="json"
+    ).status_code == 201
+
+    assert APIClient().get("/api/v1/shared-exams/not-a-valid-token/").status_code == 404
+
+
+def test_share_link_cannot_expose_a_draft_exam(instructor):
+    eid = build_exam(instructor, publish=False)
+    assert instructor.post(f"/api/v1/exams/{eid}/share-link/").status_code == 409
+
+
+def test_share_link_does_not_bypass_organization_access(instructor):
+    org_a = Organization.objects.create(name="Organization A", slug="org-a")
+    org_b = Organization.objects.create(name="Organization B", slug="org-b")
+    instructor_user = make_user("org-teacher@example.com", Role.INSTRUCTOR)
+    instructor_user.organization = org_a
+    instructor_user.save(update_fields=["organization"])
+    teacher = client_for(instructor_user)
+    outsider_user = make_user("outsider@example.com", Role.STUDENT)
+    outsider_user.organization = org_b
+    outsider_user.save(update_fields=["organization"])
+    outsider = client_for(outsider_user)
+    outsider_user.organization = org_b
+    outsider_user.save(update_fields=["organization"])
+
+    eid = build_exam(teacher)
+    share = teacher.post(f"/api/v1/exams/{eid}/share-link/")
+    assert share.status_code == 200
+    assert APIClient().get(f"/api/v1/shared-exams/{share.data['token']}/").status_code == 200
+    assert outsider.post(f"/api/v1/student/exams/{eid}/start/", {}, format="json").status_code == 404
+
+
+def test_rotating_access_code_invalidates_the_previous_code(instructor, student):
+    eid = build_exam(instructor, access_code="old-code")
+    rotated = instructor.post(f"/api/v1/exams/{eid}/rotate-access-code/")
+    assert rotated.status_code == 200, rotated.content
+    new_code = rotated.data["access_code"]
+    assert new_code and new_code != "old-code"
+
+    assert student.post(
+        f"/api/v1/student/exams/{eid}/start/", {"access_code": "old-code"}, format="json"
+    ).status_code == 403
+    assert student.post(
+        f"/api/v1/student/exams/{eid}/start/", {"access_code": new_code}, format="json"
+    ).status_code == 201

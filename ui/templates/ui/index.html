@@ -1,0 +1,37 @@
+{% load static %}
+<!doctype html>
+<html lang="fa" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#4f46e5" />
+    <meta name="description" content="آزمون‌گارد؛ پلتفرم فارسی برگزاری آزمون آنلاین با پایش هوشمند، تصمیم انسانی و تجربه‌ای آرام و دسترس‌پذیر." />
+    <title>آزمون‌گارد | آزمون آنلاین، با آرامش و اطمینان</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%234f46e5'/%3E%3Cpath d='M32 14 49 21v13c0 11-7 18-17 22-10-4-17-11-17-22V21z' fill='white'/%3E%3Cpath d='m24 32 6 6 12-13' fill='none' stroke='%234f46e5' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+    <link rel="preload" href="{% static 'ui/fonts/Vazirmatn-Variable.woff2' %}" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="{% static 'ui/css/tokens.css' %}" />
+    <link rel="stylesheet" href="{% static 'ui/css/app.css' %}" />
+    <script>
+      (() => {
+        try {
+          const theme = localStorage.getItem("eg-theme") || "system";
+          const dark = theme === "dark" || (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+          document.documentElement.dataset.theme = dark ? "dark" : "light";
+          document.documentElement.dataset.density = localStorage.getItem("eg-density") || "comfortable";
+          if (localStorage.getItem("eg-reduce-motion") === "true") document.documentElement.dataset.motion = "reduced";
+        } catch (_) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div class="ambient-bg" aria-hidden="true"><span class="ambient-orb orb-one"></span><span class="ambient-orb orb-two"></span><span class="ambient-orb orb-three"></span><span class="ambient-grid"></span></div>
+    <a class="skip-link" href="#main-content">رفتن به محتوای اصلی</a>
+    <div id="app" aria-live="polite"></div>
+    <div id="toast-region" class="toast-region" aria-live="assertive" aria-atomic="true"></div>
+    <div id="modal-root"></div>
+    <noscript>
+      <div class="noscript">برای استفاده از آزمون‌گارد، لطفاً جاوااسکریپت مرورگر را فعال کنید.</div>
+    </noscript>
+    <script src="{% static 'ui/js/app.js' %}" defer></script>
+  </body>
+</html>

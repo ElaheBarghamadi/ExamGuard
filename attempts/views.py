@@ -42,10 +42,14 @@ class StudentExamListView(APIView):
         }
         return Response([
             {
-                "id": str(e.id), "title": e.title, "description": e.description,
+                "id": str(e.id), "title": e.title, "description": e.description, "status": e.status,
                 "duration_minutes": e.duration_minutes, "starts_at": e.starts_at, "ends_at": e.ends_at,
                 "max_attempts": e.max_attempts, "attempts_used": e.used, "requires_code": bool(e.access_code),
-                "is_open": e.is_open(now), "active_attempt": active.get(e.id), "monitoring_mode": e.monitoring_mode, "audio_monitoring": e.audio_monitoring,
+                "is_open": e.is_open(now), "active_attempt": active.get(e.id),
+                "monitoring_mode": e.monitoring_mode, "audio_monitoring": e.audio_monitoring,
+                "question_count": e.questions.count(),
+                "total_points": str(sum((q.points for q in e.questions.all()), 0)),
+                "passing_score": str(e.passing_score),
             }
             for e in exams
         ])

@@ -1,6 +1,12 @@
+import secrets
+
 from django.db.models import ProtectedError
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework import viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import NotFound
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -12,6 +18,7 @@ from questions.serializers import QuestionSerializer
 
 from .models import Category, Exam, ExamStatus
 from .serializers import CategorySerializer, ExamSerializer
+from .sharing import SHARE_MAX_AGE, exam_id_from_share_token, make_share_token
 
 
 def scoped_exams(user):
@@ -102,6 +109,29 @@ class ExamViewSet(viewsets.ModelViewSet):
         record(request.user, "exam.results_published", request=request, target=exam)
         return Response(self.get_serializer(exam).data)
 
+    @action(detail=True, methods=["post"], url_path="share-link")
+    def share_link(self, request, pk=None):
+        exam = self.get_object()
+        if exam.status != ExamStatus.PUBLISHED:
+            raise Conflict("لینک اشتراک‌گذاری فقط برای آزمون منتشرشده قابل ساخت است.")
+        token = make_share_token(exam.id)
+        record(request.user, "exam.share_link_created", request=request, target=exam)
+        return Response({
+            "url": request.build_absolute_uri(f"/#/join/{token}"),
+            "token": token,
+            "requires_code": bool(exam.access_code),
+            "access_code": exam.access_code,
+            "expires_in_days": SHARE_MAX_AGE.days,
+        })
+
+    @action(detail=True, methods=["post"], url_path="rotate-access-code")
+    def rotate_access_code(self, request, pk=None):
+        exam = self.get_object()
+        exam.access_code = secrets.token_hex(4).upper()
+        exam.save(update_fields=["access_code"])
+        record(request.user, "exam.access_code_rotated", request=request, target=exam)
+        return Response(self.get_serializer(exam).data)
+
     @action(detail=True, methods=["get"])
     def attempts(self, request, pk=None):
         exam = self.get_object()
@@ -115,6 +145,40 @@ class ExamViewSet(viewsets.ModelViewSet):
             }
             for a in rows
         ])
+
+
+class SharedExamView(APIView):
+    """Public, minimal metadata for a signed share link.
+
+    This endpoint never returns the access code, owner, organization, questions,
+    answers, or participant data. Starting the attempt still goes through the
+    authenticated student endpoint and all of its authorization checks.
+    """
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request, token):
+        exam_id = exam_id_from_share_token(token)
+        if exam_id is None:
+            raise NotFound("لینک آزمون معتبر نیست یا منقضی شده است.")
+        exam = get_object_or_404(
+            Exam.objects.filter(pk=exam_id, status=ExamStatus.PUBLISHED)
+        )
+        now = timezone.now()
+        return Response({
+            "id": str(exam.id),
+            "title": exam.title,
+            "description": exam.description,
+            "duration_minutes": exam.duration_minutes,
+            "starts_at": exam.starts_at,
+            "ends_at": exam.ends_at,
+            "max_attempts": exam.max_attempts,
+            "requires_code": bool(exam.access_code),
+            "is_open": exam.is_open(now),
+            "monitoring_mode": exam.monitoring_mode,
+            "audio_monitoring": exam.audio_monitoring,
+        })
 
 
 class InstructorDashboardView(APIView):

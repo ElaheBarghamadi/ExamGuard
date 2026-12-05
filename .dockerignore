@@ -1,0 +1,15 @@
+.git
+.gitignore
+.venv
+.env
+.env.*
+!.env.example
+*.sqlite3
+__pycache__/
+*.py[cod]
+.pytest_cache
+.coverage
+htmlcov
+staticfiles
+node_modules
+.DS_Store

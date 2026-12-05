@@ -18,6 +18,7 @@ urlpatterns = [
     path("api/v1/", include("monitoring.urls")),
     path("api/v1/", include("risk_engine.urls")),
     path("api/v1/", include("network_intelligence.urls")),
+    path("", include("ui.urls")),
     path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
     path("api/docs/", SpectacularSwaggerView.as_view(url_name="schema")),
 ]

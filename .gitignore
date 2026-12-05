@@ -12,6 +12,7 @@ __pycache__/
 backend/.venv/
 .venv/
 backend/staticfiles/
+staticfiles/
 backend/media/
 
 # Next.js / Node
