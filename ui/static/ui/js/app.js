@@ -272,8 +272,11 @@
 
   async function api(path, options = {}) {
     const { auth = true, retry = true, ...rest } = options;
-    const headers = { ...(rest.headers || {}) };
-    if (rest.body && typeof rest.body !== "string") headers["Content-Type"] = "application/json";
+    const headers = { Accept: "application/json", ...(rest.headers || {}) };
+    const isFormData = typeof FormData !== "undefined" && rest.body instanceof FormData;
+    if (rest.body !== undefined && rest.body !== null && !isFormData) {
+      headers["Content-Type"] = "application/json";
+    }
     const token = getTokens().access;
     if (auth && token) headers.Authorization = `Bearer ${token}`;
 

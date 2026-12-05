@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from django.contrib.staticfiles import finders
 from django.test import Client
 
@@ -20,3 +22,11 @@ def test_ui_static_assets_are_discoverable():
     assert finders.find("ui/css/app.css")
     assert finders.find("ui/js/app.js")
     assert finders.find("ui/fonts/Vazirmatn-Variable.woff2")
+
+
+def test_api_helper_sends_json_content_type_for_string_bodies():
+    source = Path(finders.find("ui/js/app.js")).read_text(encoding="utf-8")
+
+    assert 'headers = { Accept: "application/json"' in source
+    assert 'typeof FormData !== "undefined"' in source
+    assert 'headers["Content-Type"] = "application/json"' in source
