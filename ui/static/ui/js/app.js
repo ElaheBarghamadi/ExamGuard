@@ -1478,6 +1478,8 @@
   async function handleSubmit(form) {
     const type = form.dataset.form;
     const data = Object.fromEntries(new FormData(form).entries());
+    if (data.email) data.email = String(data.email).trim().toLowerCase();
+    if (data.full_name) data.full_name = String(data.full_name).trim();
     const errorEl = form.querySelector(".field-error");
     if (errorEl) errorEl.textContent = "";
     const submit = form.querySelector('[type="submit"]');

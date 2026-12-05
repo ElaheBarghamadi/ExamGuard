@@ -6,10 +6,11 @@ from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from audit.services import record
 
 from .permissions import IsAdminRole
-from .serializers import AdminCreateUserSerializer, MeSerializer, RegisterSerializer
+from .serializers import AdminCreateUserSerializer, EmailTokenObtainPairSerializer, MeSerializer, RegisterSerializer
 
 
 class AuthTokenView(TokenObtainPairView):
+    serializer_class = EmailTokenObtainPairSerializer
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = "auth"
 

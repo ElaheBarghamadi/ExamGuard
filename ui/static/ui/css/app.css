@@ -1533,7 +1533,7 @@ ol {
   display: grid;
   min-height: 100vh;
   grid-template-columns: minmax(0, 1.05fr) minmax(440px, 0.95fr);
-  background: var(--surface);
+  background: transparent;
 }
 
 .auth-showcase {
@@ -1624,11 +1624,21 @@ ol {
   display: grid;
   place-items: center;
   padding: 40px;
-  background: var(--bg);
+  background:
+    radial-gradient(circle at 20% 20%, color-mix(in srgb, var(--brand-300) 18%, transparent), transparent 32%),
+    radial-gradient(circle at 80% 80%, color-mix(in srgb, var(--teal-500) 12%, transparent), transparent 30%);
 }
 
 .auth-card {
-  width: min(430px, 100%);
+  position: relative;
+  width: min(460px, 100%);
+  padding: clamp(26px, 4vw, 42px);
+  border-radius: 30px;
+}
+
+.auth-card > * {
+  position: relative;
+  z-index: 1;
 }
 
 .auth-mobile-brand {
@@ -1685,7 +1695,7 @@ ol {
 .app-shell {
   display: flex;
   min-height: 100vh;
-  background: var(--bg);
+  background: transparent;
 }
 
 .sidebar {

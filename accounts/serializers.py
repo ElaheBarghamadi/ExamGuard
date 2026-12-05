@@ -1,7 +1,22 @@
 from django.contrib.auth.password_validation import validate_password
 from rest_framework import serializers
+from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
 from .models import Role, User
+
+
+class EmailTokenObtainPairSerializer(TokenObtainPairSerializer):
+    """Normalize email before authentication.
+
+    Registration stores lowercase emails, so login must accept the same email
+    with uppercase letters or surrounding whitespace.
+    """
+
+    def validate(self, attrs):
+        username = attrs.get(self.username_field)
+        if isinstance(username, str):
+            attrs[self.username_field] = username.strip().lower()
+        return super().validate(attrs)
 
 
 class RegisterSerializer(serializers.ModelSerializer):

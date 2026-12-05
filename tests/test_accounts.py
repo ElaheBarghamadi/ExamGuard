@@ -41,6 +41,24 @@ def test_register_rejects_weak_password_and_duplicate_email():
     assert dup.status_code == 400
 
 
+def test_registered_user_can_login_with_case_variant_email():
+    api = APIClient()
+    registered = api.post(
+        "/api/v1/auth/register/",
+        {"email": "NewUser@Example.com", "full_name": "New User", "password": PW},
+        format="json",
+    )
+    assert registered.status_code == 201, registered.content
+
+    login = api.post(
+        "/api/v1/auth/token/",
+        {"email": "  NEWUSER@example.com  ", "password": PW},
+        format="json",
+    )
+    assert login.status_code == 200, login.content
+    assert login.data["access"]
+
+
 def test_login_fails_with_wrong_password():
     make("s@example.com", Role.STUDENT)
     r = APIClient().post("/api/v1/auth/token/", {"email": "s@example.com", "password": "wrong"}, format="json")
