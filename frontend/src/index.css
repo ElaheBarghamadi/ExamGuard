@@ -1,0 +1,7 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+body { @apply bg-slate-50 font-sans text-slate-900 antialiased; }
+/* Keep Latin technical terms and numbers from breaking RTL flow */
+.ltr-inline { direction: ltr; unicode-bidi: isolate; display: inline-block; }
