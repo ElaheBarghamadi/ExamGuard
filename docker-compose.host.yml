@@ -1,0 +1,73 @@
+# Lightweight Compose for small managed hosts (Weblines Cloud, ~512 MB RAM).
+#
+# Why this exists: docker-compose.yml starts five services (db, redis, web,
+# worker, beat). On a small plan Postgres is the first container to be killed or
+# to fail its healthcheck, which is exactly the
+#   "container db-... is unhealthy" / "dependency failed to start" error.
+#
+# This file runs ONE container with:
+#   * SQLite instead of PostgreSQL (no db service, no volume corruption)
+#   * in-memory channel layer instead of Redis (no WebSocket on WSGI hosts anyway)
+#   * Celery eager mode (no worker/beat; scheduled jobs run on request)
+#   * migrations + collectstatic on boot, one gunicorn worker with threads
+#
+# Deploy with:
+#   docker compose -f docker-compose.host.yml up -d --build
+#
+# Move to PostgreSQL/Redis later (bigger plan) by using docker-compose.yml again.
+
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: >
+      sh -c "python manage.py migrate --noinput &&
+             python manage.py collectstatic --noinput &&
+             gunicorn config.wsgi:application
+               --bind 0.0.0.0:8000
+               --workers 1
+               --threads 4
+               --timeout 120
+               --max-requests 400
+               --max-requests-jitter 60
+               --access-logfile -
+               --error-logfile -"
+    environment:
+      DJANGO_SECRET_KEY: "${DJANGO_SECRET_KEY:-dev-only-secret-key-change-before-production-1234567890}"
+      DJANGO_DEBUG: "${DJANGO_DEBUG:-0}"
+      DJANGO_ALLOWED_HOSTS: "${DJANGO_ALLOWED_HOSTS:-*}"
+      DJANGO_SSL_REDIRECT: "${DJANGO_SSL_REDIRECT:-0}"
+      EG_ASGI: "0"
+      EG_AUTO_MIGRATE: "0"
+      EG_BEHIND_PROXY: "${EG_BEHIND_PROXY:-1}"
+      EG_FRAME_OPTIONS: "${EG_FRAME_OPTIONS:-SAMEORIGIN}"
+      EG_STATIC_MANIFEST: "${EG_STATIC_MANIFEST:-auto}"
+      DB_ENGINE: "sqlite"
+      SQLITE_PATH: "/app/data/db.sqlite3"
+      CHANNEL_LAYER: "memory"
+      CELERY_EAGER: "1"
+      TRUSTED_PROXY_COUNT: "${TRUSTED_PROXY_COUNT:-1}"
+      AUTH_THROTTLE_RATE: "${AUTH_THROTTLE_RATE:-20/min}"
+      MONITORING_RETENTION_DAYS: "${MONITORING_RETENTION_DAYS:-180}"
+      SNAPSHOT_STORAGE: "${SNAPSHOT_STORAGE:-local}"
+      SNAPSHOT_INTERVAL_SECONDS: "${SNAPSHOT_INTERVAL_SECONDS:-90}"
+      CORS_ALLOWED_ORIGINS: "${CORS_ALLOWED_ORIGINS:-https://examguard.weblines.ir}"
+      CSRF_TRUSTED_ORIGINS: "${CSRF_TRUSTED_ORIGINS:-https://examguard.weblines.ir}"
+    ports:
+      - "8000:8000"
+    volumes:
+      # SQLite database and camera evidence must survive redeploys.
+      - examguard_data:/app/data
+      - examguard_media:/app/media
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/health/', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+
+volumes:
+  examguard_data:
+  examguard_media:

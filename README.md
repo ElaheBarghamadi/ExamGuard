@@ -126,6 +126,18 @@ make check
 docker compose up --build
 ```
 
+### پلن کوچک / هاست مدیریت‌شده (~۵۱۲ مگ رم)
+
+فایل پنج‌کانتینری بالا روی ۵۱۲ مگ رم به‌احتمال زیاد با خطای
+`container db-... is unhealthy` متوقف می‌شود. برای این حالت از فایل سبک تک‌کانتینری
+استفاده کنید (SQLite + حافظهٔ داخلی + gunicorn، حدود ۲۵۰ مگ رم):
+
+```bash
+docker compose -f docker-compose.host.yml up -d --build
+```
+
+جزئیات در `DEPLOY_WEBLINES.md`.
+
 همهٔ مقادیر پیش‌فرض داخل `docker-compose.yml` قرار دارند و نیازی به `.env` نیست. برای Production می‌توانید `.env.example` را به `.env` کپی و مقادیر امن قرار دهید.
 
 سپس:

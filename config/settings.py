@@ -83,7 +83,14 @@ ASGI_APPLICATION = "config.asgi.application" if EG_ASGI else None
 
 # --- Database ---
 if env("DB_ENGINE", "sqlite") == "sqlite":
-    DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": BASE_DIR / "db.sqlite3"}}
+    # DATA_DIR lets container images keep the SQLite file on a persistent volume.
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": env("SQLITE_PATH", str(BASE_DIR / "db.sqlite3")),
+            "OPTIONS": {"timeout": 20, "init_command": "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;"},
+        }
+    }
 else:
     DATABASES = {
         "default": {
@@ -191,13 +198,17 @@ STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 # Manifest storage gives hashed, cache-busted asset names, but only works when
 # collectstatic has actually run (Dockerfile does that; some PaaS hosts do not).
-_static_manifest = (BASE_DIR / "staticfiles" / "staticfiles.json").exists()
+_manifest_path = BASE_DIR / "staticfiles" / "staticfiles.json"
+_have_manifest = _manifest_path.exists()
+_want_manifest = env("EG_STATIC_MANIFEST", "auto").lower()
 if DEBUG:
     staticfiles_backend = "django.contrib.staticfiles.storage.StaticFilesStorage"
-elif _static_manifest:
+elif _want_manifest in ("1", "true", "yes") or (_want_manifest == "auto" and _have_manifest):
+    # Hashed, immutable asset names. Requires a collectstatic pass (Dockerfile does it).
     staticfiles_backend = "whitenoise.storage.CompressedManifestStaticFilesStorage"
 else:
-    # No collectstatic output yet (fresh PaaS deploy): serve originals through WhiteNoise.
+    # Fresh PaaS deploy without collectstatic: serve the original files through
+    # WhiteNoise instead of crashing with a missing-manifest error.
     staticfiles_backend = "whitenoise.storage.CompressedStaticFilesStorage"
 STORAGES = {
     "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},

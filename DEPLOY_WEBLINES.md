@@ -24,6 +24,74 @@ Redis/Celery لازم نیست (روی پلن کوچک، حافظهٔ رم مه�
 
 ---
 
+## ۰.۵) خطای `container db-... is unhealthy` در حالت Docker Compose
+
+اگر در لاگ دیپلوی این را دیدید:
+
+```
+Container db-... Error
+dependency failed to start: container db-... is unhealthy
+```
+
+یعنی پلتفرم به‌جای «Django ساده»، `docker-compose.yml` را انتخاب کرده است. آن فایل
+**پنج کانتینر** بالا می‌آورد (db, redis, web, worker, beat) و روی پلن ۵۱۲ مگابایتی،
+Postgres یا در healthcheck خودش بالا نمی‌آید یا اول از همه OOM می‌شود.
+
+### راه‌حل: فایل سبک را انتخاب کنید
+
+در بخش انتخاب فایل Compose/Dockerfile، **`docker-compose.host.yml`** را انتخاب کنید
+(تازه اضافه شده). این فایل یک کانتینر دارد:
+
+| قبلاً | حالا |
+|---|---|
+| ۵ کانتینر: Postgres + Redis + web + worker + beat | **۱ کانتینر** |
+| RAM لازم: ~۱ گیگ | **~۲۵۰ مگ** |
+| دیتابیس: Postgres با volume | **SQLite روی volume `/app/data`** |
+| WebSocket: Daphne | gunicorn/WSGI + fallback REST (کار می‌کند) |
+| تسک‌های زمان‌بندی: Celery worker/beat | eager، هم‌زمان با درخواست |
+
+دستور اجرا (اگر ترمینال دارید):
+
+```bash
+docker compose -f docker-compose.host.yml up -d --build
+```
+
+با این فایل، متغیرهای زیر به‌صورت پیش‌فرض داخل Compose ست می‌شوند و لازم نیست در پنل
+وارد کنید: `DB_ENGINE=sqlite`، `SQLITE_PATH=/app/data/db.sqlite3`، `EG_ASGI=0`،
+`CHANNEL_LAYER=memory`، `CELERY_EAGER=1`.
+
+فقط این‌ها را ست کنید:
+
+```dotenv
+DJANGO_SECRET_KEY=<مقدار تصادفی>
+DJANGO_DEBUG=0
+DJANGO_ALLOWED_HOSTS=examguard.weblines.ir
+DJANGO_SSL_REDIRECT=0
+CORS_ALLOWED_ORIGINS=https://examguard.weblines.ir
+CSRF_TRUSTED_ORIGINS=https://examguard.weblines.ir
+TRUSTED_PROXY_COUNT=1
+SNAPSHOT_STORAGE=local
+```
+
+> پوشه‌های دائمی: `examguard_data` (دیتابیس) و `examguard_media` (عکس‌های پایش).
+> این‌ها هنگام انتشار دوباره پاک نمی‌شوند، پس داده‌ها می‌مانند. **حواستان باشد اگر
+> volume را از پنل حذف کنید، دیتابیس هم می‌رود.**
+
+### اگر بعداً پلن بزرگ‌تر گرفتید
+
+همان `docker-compose.yml` اصلی + `EG_ASGI=1` و `CHANNEL_LAYER=redis` را استفاده کنید
+تا WebSocket واقعی و Postgres داشته باشید. داده‌های SQLite را می‌توانید با
+`python manage.py dumpdata` منتقل کنید.
+
+### اگر پلتفرم هیچ انتخاب فایلی نداد
+
+ناچاراً همان `docker-compose.yml` اجرا می‌شود. دو کار کمک می‌کند:
+- `POSTGRES_PASSWORD` را حتماً ست کنید (خالی نماند).
+- سرویس‌های `worker` و `beat` را از فایل حذف کنید و `CELERY_EAGER=1` بگذارید تا
+  فقط ۳ کانتینر بالا بیاید.
+
+---
+
 ## ۱) پیش از ساخت سرویس: یک فایل روی مخزن
 
 مخزن را با استقرار روی هاست، جنگو برای اولین بار نصب و می‌شود. یک فایل اضافه کنید
@@ -154,6 +222,7 @@ release: python manage.py collectstatic --noinput && python tools/setup_host.py
 
 ## ۴) چک‌لیست سریع
 
+- [ ] حالت Docker: `docker-compose.host.yml` انتخاب شده باشد (نه فایل ۵ کانتینری)
 - [ ] `runtime.txt` در ریشهٔ مخزن (Python 3.12)
 - [ ] `DJANGO_SECRET_KEY` تصادفی
 - [ ] `DJANGO_DEBUG=0`
