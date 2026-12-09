@@ -17,6 +17,11 @@ x-app-environment: &app-environment
   TRUSTED_PROXY_COUNT: "${TRUSTED_PROXY_COUNT:-0}"
   AUTH_THROTTLE_RATE: "${AUTH_THROTTLE_RATE:-1000/min}"
   MONITORING_RETENTION_DAYS: "${MONITORING_RETENTION_DAYS:-180}"
+  SNAPSHOT_STORAGE: "${SNAPSHOT_STORAGE:-local}"
+  SNAPSHOT_S3_BUCKET: "${SNAPSHOT_S3_BUCKET:-}"
+  SNAPSHOT_S3_ENDPOINT: "${SNAPSHOT_S3_ENDPOINT:-}"
+  SNAPSHOT_S3_REGION: "${SNAPSHOT_S3_REGION:-}"
+  SNAPSHOT_INTERVAL_SECONDS: "${SNAPSHOT_INTERVAL_SECONDS:-90}"
 
 services:
   db:
@@ -49,6 +54,8 @@ services:
     environment: *app-environment
     ports:
       - "8000:8000"
+    volumes:
+      - snapshot_data:/app/media
     depends_on:
       db:
         condition: service_healthy
@@ -80,3 +87,4 @@ services:
 
 volumes:
   postgres_data:
+  snapshot_data:

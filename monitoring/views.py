@@ -1,6 +1,7 @@
 from collections import defaultdict
 
 from django.conf import settings
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -15,10 +16,10 @@ from risk_engine.models import RiskAssessment
 from audit.services import record
 from exams.views import scoped_exams
 
-from . import services
+from . import images, services
 from .disclosure import DISCLOSURE_VERSION
-from .models import MonitoringEvent
-from .serializers import BatchSerializer
+from .models import CameraSnapshot, MonitoringEvent
+from .serializers import BatchSerializer, SnapshotUploadSerializer
 
 
 class DisclosureView(APIView):
@@ -121,3 +122,88 @@ class AttemptEventsListView(APIView):
         record(request.user, "monitoring.events_viewed", request=request, target=attempt)
         events = attempt.events.select_related("student").order_by("occurred_at")
         return Response([services.event_payload(e) for e in events])
+
+
+class SnapshotUploadView(_StudentAttempt):
+    """Examinee uploads one camera frame. Evidence only: no analysis, no scoring."""
+
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "snapshots"
+
+    def post(self, request, pk):
+        attempt = self.attempt(request, pk)
+        s = SnapshotUploadSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        data = s.validated_data
+        try:
+            payload = services.store_snapshot(
+                attempt.id,
+                data["frame"].read(),
+                trigger=data["trigger"],
+                face_count=images.clamp_face_count(data.get("face_count")),
+                brightness=images.clamp_brightness(data.get("brightness")),
+                captured_at=data.get("captured_at"),
+            )
+        except services.ClosedError:
+            return Response({"code": "attempt_closed", "detail": "آزمون بسته شده است."}, status=409)
+        except services.SnapshotTooFrequent:
+            return Response({"code": "too_fast", "detail": "فاصله بین تصاویر بسیار کوتاه است."}, status=429)
+        except images.ImageError as exc:
+            return Response({"code": "invalid_frame", "detail": f"تصویر نامعتبر است ({exc})."}, status=400)
+        services.broadcast(attempt.exam_id, "monitor.snapshot", {"snapshot": payload})
+        return Response(payload, status=201)
+
+
+class SnapshotImageView(APIView):
+    """Authenticated image bytes. Instructors only see attempts of their own exams."""
+
+    permission_classes = [IsInstructor]
+
+    def get(self, request, pk):
+        qs = CameraSnapshot.objects.select_related("attempt__exam")
+        if request.user.role != "admin":
+            qs = qs.filter(exam__owner=request.user)
+        snapshot = get_object_or_404(qs, pk=pk)
+        try:
+            data = services.read_snapshot(snapshot)
+        except Exception:
+            return Response({"code": "missing", "detail": "تصویر در دسترس نیست."}, status=404)
+        response = HttpResponse(data, content_type="image/jpeg")
+        response["Cache-Control"] = "private, no-store, max-age=0"
+        response["Content-Disposition"] = f'inline; filename="{snapshot.id}.jpg"'
+        return response
+
+
+class RequestSnapshotView(_InstructorExam):
+    """Nudge one participant's device to send a frame right now (live proctoring)."""
+
+    def post(self, request, pk):
+        self.exam(request, pk)
+        attempt_id = request.data.get("attempt_id")
+        attempt = get_object_or_404(Attempt.objects.select_related("student"), pk=attempt_id, exam_id=pk)
+        online = services.public_status(attempt.id)["connection"] == "online"
+        delivered = services.request_snapshot(attempt.id) and online
+        record(request.user, "monitoring.snapshot_requested", request=request, target=attempt)
+        return Response(
+            {
+                "delivered": delivered,
+                "attempt_id": str(attempt.id),
+                "detail": "درخواست ارسال شد." if delivered else "دستگاه دانشجو در حال حاضر متصل نیست.",
+            },
+            status=200,
+        )
+
+
+class AttemptSnapshotsView(APIView):
+    """Gallery of frames for one attempt (instructor view / report timeline)."""
+
+    permission_classes = [IsInstructor]
+
+    def get(self, request, pk):
+        qs = Attempt.objects.select_related("exam")
+        if request.user.role != "admin":
+            qs = qs.filter(exam__owner=request.user)
+        attempt = get_object_or_404(qs, pk=pk)
+        record(request.user, "monitoring.snapshots_viewed", request=request, target=attempt)
+        snapshots = attempt.snapshots.select_related("student")[:120]
+        return Response([services.snapshot_payload(s) for s in snapshots])

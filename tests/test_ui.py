@@ -30,3 +30,20 @@ def test_api_helper_sends_json_content_type_for_string_bodies():
     assert 'headers = { Accept: "application/json"' in source
     assert 'typeof FormData !== "undefined"' in source
     assert 'headers["Content-Type"] = "application/json"' in source
+
+
+def test_proctor_engine_is_shipped_and_wired():
+    from pathlib import Path
+
+    from django.contrib.staticfiles import finders
+
+    source = Path(finders.find("ui/js/proctor.js")).read_text(encoding="utf-8")
+    html = Client().get("/").content.decode()
+
+    assert "ui/js/proctor.js" in html
+    # The engine reports signals only; severity must never be decided on the client.
+    assert "window.ExamGuardProctor" in source
+    assert "getUserMedia" in source
+    assert "snapshots/" in source
+    assert "FaceDetector" in source
+    assert "severity" not in source

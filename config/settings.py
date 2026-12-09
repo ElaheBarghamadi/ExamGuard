@@ -133,6 +133,7 @@ REST_FRAMEWORK = {
         "user": "600/min",
         "auth": env("AUTH_THROTTLE_RATE", "10/min"),
         "events": "240/min",
+        "snapshots": "60/min",
     },
 }
 SPECTACULAR_SETTINGS = {
@@ -151,6 +152,11 @@ CSRF_TRUSTED_ORIGINS = env_list(
     "CSRF_TRUSTED_ORIGINS",
     "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000",
 )
+# Development convenience: ALLOWED_HOSTS="*" would otherwise reject WebSocket
+# connections that arrive through a preview proxy or tunnel, which breaks live
+# proctoring in exactly the environment developers test in.
+if "*" in ALLOWED_HOSTS:
+    CSRF_TRUSTED_ORIGINS.append("https://*")
 
 # --- Security headers / cookies ---
 SESSION_COOKIE_SECURE = not DEBUG
@@ -185,7 +191,18 @@ CELERY_BEAT_SCHEDULE = {
 }
 
 MONITORING_RETENTION_DAYS = int(env("MONITORING_RETENTION_DAYS", "180"))
+
+# --- Proctoring snapshots (camera evidence for human review) ---
+MEDIA_ROOT = BASE_DIR / "media"
+MEDIA_URL = "media/"
+SNAPSHOT_STORAGE = env("SNAPSHOT_STORAGE", "local").lower()  # local | s3
+SNAPSHOT_S3_BUCKET = env("SNAPSHOT_S3_BUCKET", "")
+SNAPSHOT_S3_ENDPOINT = env("SNAPSHOT_S3_ENDPOINT", "")
+SNAPSHOT_S3_REGION = env("SNAPSHOT_S3_REGION", "")
+SNAPSHOT_INTERVAL_SECONDS = int(env("SNAPSHOT_INTERVAL_SECONDS", "90"))
+SNAPSHOT_EVENT_MIN_GAP_SECONDS = int(env("SNAPSHOT_EVENT_MIN_GAP_SECONDS", "20"))
 CELERY_BEAT_SCHEDULE["purge-old-monitoring-events"] = {"task": "monitoring.tasks.purge_old_events", "schedule": 86400.0}
+CELERY_BEAT_SCHEDULE["purge-old-proctoring-snapshots"] = {"task": "monitoring.tasks.purge_old_snapshots", "schedule": 86400.0}
 
 # Reverse proxies in front of the app whose X-Forwarded-For entries may be trusted (0 = use the socket address).
 TRUSTED_PROXY_COUNT = int(env("TRUSTED_PROXY_COUNT", "0"))

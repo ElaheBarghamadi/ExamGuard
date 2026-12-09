@@ -25,3 +25,10 @@ STORAGES = {
     **STORAGES,
     "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
 }
+
+
+# Snapshot evidence is written to a throwaway directory during tests.
+import tempfile  # noqa: E402
+
+MEDIA_ROOT = tempfile.mkdtemp(prefix="examguard-test-media-")
+SNAPSHOT_STORAGE = "local"

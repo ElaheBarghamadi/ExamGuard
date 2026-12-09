@@ -25,6 +25,10 @@ class ClosedError(Exception):
     pass
 
 
+class SnapshotTooFrequent(Exception):
+    """Raised when a device uploads frames faster than the per-attempt gate allows."""
+
+
 # ---------- WebSocket tickets: short-lived, single-use ----------
 def issue_ticket(ctx: dict) -> str:
     token = secrets.token_urlsafe(32)
@@ -193,7 +197,104 @@ def exam_group(exam_id) -> str:
 
 
 def broadcast(exam_id, kind: str, payload: dict):
-    """kind: 'monitor.event' | 'monitor.status' (sync helper for REST views)."""
+    """kind: 'monitor.event' | 'monitor.status' | 'monitor.snapshot' (sync helper for REST views)."""
     layer = get_channel_layer()
     if layer is not None:
         async_to_sync(layer.group_send)(exam_group(exam_id), {"type": kind, **payload})
+
+
+def attempt_group(attempt_id) -> str:
+    """Group for on-demand instructions pushed to one examinee's open socket."""
+    return f"attempt_{attempt_id}"
+
+
+def request_snapshot(attempt_id, reason="instructor_request") -> bool:
+    """Ask a connected examinee device for a fresh frame. False when it is not connected."""
+    from .consumers import attempt_group as _group
+
+    layer = get_channel_layer()
+    if layer is None:
+        return False
+    async_to_sync(layer.group_send)(_group(attempt_id), {"type": "attempt.snapshot_request", "reason": reason})
+    return True
+
+
+# ---------- camera snapshots (evidence for human review) ----------
+SNAPSHOT_THROTTLE_SECONDS = 2  # per attempt, protects storage from a busy loop
+
+
+def snapshot_payload(s) -> dict:
+    return {
+        "id": str(s.id),
+        "attempt_id": str(s.attempt_id),
+        "student_name": s.student.full_name,
+        "trigger": s.trigger,
+        "face_count": s.face_count,
+        "brightness": s.brightness,
+        "captured_at": s.captured_at.isoformat(),
+    }
+
+
+def store_snapshot(attempt_id, data: bytes, *, trigger="interval", face_count=None, brightness=None, captured_at=None) -> dict:
+    """Validate and persist one frame. Raises ``ClosedError`` for a closed attempt,
+    ``SnapshotTooFrequent`` for uploads that arrive faster than the gate, and
+    ``images.ImageError`` for an unusable upload."""
+
+    from . import images
+    from .models import CameraSnapshot
+    from .storage import get_storage
+
+    attempt = Attempt.objects.select_related("student").get(pk=attempt_id)
+    if not _accepting(attempt):
+        raise ClosedError()
+    info = images.probe(data)
+    now = timezone.now()
+    stamp = captured_at if captured_at and abs(captured_at - now) < MAX_CLOCK_SKEW else now
+
+    # Cheap rate limit: one frame per attempt every couple of seconds.
+    if not cache.add(f"snapgate:{attempt_id}", 1, SNAPSHOT_THROTTLE_SECONDS):
+        raise SnapshotTooFrequent()
+
+    snapshot = CameraSnapshot(
+        attempt=attempt, exam_id=attempt.exam_id, student_id=attempt.student_id,
+        trigger=trigger, face_count=face_count, brightness=brightness,
+        size_bytes=info["size_bytes"], captured_at=stamp,
+    )
+    name = f"proctoring/{attempt.id}/{snapshot.id}.jpg"
+    try:
+        get_storage().save(name, data)
+    except Exception:
+        cache.delete(f"snapgate:{attempt_id}")
+        raise
+    snapshot.image.name = name
+    snapshot.save()
+    return snapshot_payload(snapshot)
+
+
+def snapshot_payload_with_url(snapshot, viewer_can_presign=True) -> dict:
+    from .storage import get_storage
+
+    payload = snapshot_payload(snapshot)
+    url = None
+    if viewer_can_presign:
+        try:
+            url = get_storage().presigned_url(snapshot.image.name)
+        except Exception:
+            url = None
+    payload["url"] = url
+    return payload
+
+
+def read_snapshot(snapshot) -> bytes:
+    from .storage import get_storage
+
+    return get_storage().read(snapshot.image.name)
+
+
+def delete_snapshot(snapshot) -> None:
+    from .storage import get_storage
+
+    try:
+        get_storage().delete(snapshot.image.name)
+    finally:
+        snapshot.delete()

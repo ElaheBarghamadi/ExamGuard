@@ -14,6 +14,7 @@ backend/.venv/
 backend/staticfiles/
 staticfiles/
 backend/media/
+media/
 
 # Next.js / Node
 .tools/

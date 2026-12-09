@@ -51,3 +51,32 @@ class MonitoringConsent(models.Model):
     mode = models.CharField(max_length=10)
     audio = models.BooleanField(default=False)
     accepted_at = models.DateTimeField(auto_now_add=True)
+
+
+def snapshot_upload_path(instance, filename):
+    """Snapshots are stored per attempt; the original client filename is never trusted."""
+    return f"proctoring/{instance.attempt_id}/{instance.id}.jpg"
+
+
+class CameraSnapshot(models.Model):
+    """One frame captured on the examinee's device during a camera-monitored attempt.
+
+    Frames are evidence for human review only. They are never analysed on the server,
+    never graded, and are deleted by the retention policy (``monitoring.tasks``).
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    attempt = models.ForeignKey("attempts.Attempt", on_delete=models.CASCADE, related_name="snapshots")
+    exam = models.ForeignKey("exams.Exam", on_delete=models.CASCADE, related_name="snapshots")
+    student = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    image = models.FileField(upload_to=snapshot_upload_path)
+    trigger = models.CharField(max_length=20, default="interval")  # interval | event | request | consent
+    face_count = models.PositiveSmallIntegerField(null=True, blank=True)
+    brightness = models.FloatField(null=True, blank=True)
+    size_bytes = models.PositiveIntegerField(default=0)
+    captured_at = models.DateTimeField(db_index=True)  # server-corrected capture time
+    received_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-captured_at"]
+        indexes = [models.Index(fields=["attempt", "-captured_at"])]

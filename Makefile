@@ -1,6 +1,6 @@
 PYTHON ?= python
 
-.PHONY: install dev migrate superuser test check collectstatic docker-up docker-down docker-logs
+.PHONY: install dev migrate superuser seed test check collectstatic docker-up docker-down docker-logs
 
 install:
 	$(PYTHON) -m pip install -r requirements.txt
@@ -14,6 +14,9 @@ migrate:
 
 superuser:
 	$(PYTHON) manage.py createsuperuser
+
+seed:
+	$(PYTHON) tools/seed_demo.py
 
 test:
 	$(PYTHON) -m pytest -q

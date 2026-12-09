@@ -20,6 +20,12 @@
     lastFocused: null,
     returnTo: null,
     exams: [],
+    proctorActive: false,
+    proctorSecure: false,
+    proctorStatus: null,
+    proctorLog: [],
+    monitorSocket: null,
+    snapshotTick: 0,
   };
 
   const icons = {
@@ -343,7 +349,7 @@
     return true;
   }
 
-  function applyTheme(theme = localStorage.getItem("eg-theme") || "system") {
+  function applyTheme(theme = localStorage.getItem("eg-theme") || "dark") {
     localStorage.setItem("eg-theme", theme);
     const dark = theme === "dark" || (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
     document.documentElement.dataset.theme = dark ? "dark" : "light";
@@ -375,6 +381,10 @@
   }
 
   function clearPageTimers() {
+    if (state.proctorActive) {
+      window.ExamGuardProctor?.stop("route_change");
+      state.proctorActive = false;
+    }
     clearInterval(state.timer);
     clearInterval(state.monitorTimer);
     clearTimeout(state.saveTimer);
@@ -466,6 +476,7 @@
             ${brand()}
             <div class="nav-links">
               <a href="#/" data-action="scroll-to" data-target="features">امکانات</a>
+              <a href="#/" data-action="scroll-to" data-target="proctoring">نظارت زنده</a>
               <a href="#/" data-action="scroll-to" data-target="roles">برای چه کسانی؟</a>
               <a href="#/" data-action="scroll-to" data-target="ethics">اصول پایش</a>
             </div>
@@ -481,16 +492,16 @@
           <section class="hero">
             <div class="hero-copy">
               <div class="hero-badge"><span>${icon("sparkles")}</span> پایش هوشمند، تصمیم انسانی</div>
-              <h1>آزمون آنلاین، با <span class="gradient-text">آرامش و اطمینان</span></h1>
-              <p class="hero-lead">آزمون‌گارد برگزاری آزمون را ساده، منصفانه و شفاف می‌کند؛ با زمان‌بندی سرور، تصحیح خودکار، پایش قابل‌توضیح و تجربه‌ای روان برای دانشجو و مدرس.</p>
+              <h1>آزمون آنلاین با <span class="gradient-text">نظارت کامل</span> و تصمیم انسانی</h1>
+              <p class="hero-lead">دوربین، رویدادهای مرورگر، تحلیل شبکه و امتیاز ریسک — همه در یک پنل زنده. آزمون‌گارد نظارت را کامل می‌کند و تصمیم نهایی را به انسان می‌سپارد.</p>
               <div class="hero-actions">
                 <a class="btn btn-primary btn-lg" href="#/register">ساخت حساب دانشجویی ${icon("arrowLeft")}</a>
                 <a class="btn btn-lg" href="#/demo">مشاهده پنل نمایشی ${icon("play")}</a>
               </div>
               <div class="hero-proof">
+                <span>${icon("checkCircle")} دوربین، میکروفون و مرورگر</span>
+                <span>${icon("checkCircle")} امتیاز ریسک قابل‌توضیح</span>
                 <span>${icon("checkCircle")} بدون نیاز به نصب</span>
-                <span>${icon("checkCircle")} کاملاً فارسی و راست‌به‌چپ</span>
-                <span>${icon("checkCircle")} مناسب موبایل و دسکتاپ</span>
               </div>
             </div>
 
@@ -526,7 +537,7 @@
                   </div>
                 </div>
               </div>
-              <div class="float-card float-one"><span class="float-icon">${icon("shield")}</span><div><strong>زمان‌بندی سرور</strong><small>دقیق و غیرقابل دست‌کاری</small></div></div>
+              <div class="float-card float-one"><span class="float-icon">${icon("camera")}</span><div><strong>پایش زنده دوربین</strong><small>تصویر دوره‌ای + درخواست فوری</small></div></div>
               <div class="float-card float-two"><span class="float-icon">${icon("activity")}</span><div><strong>ریسک قابل‌توضیح</strong><small>اولویت‌بندی بررسی انسانی</small></div></div>
             </div>
           </section>
@@ -588,6 +599,61 @@
                   <div class="orbit-chip three">${icon("clock")} ۲۴:۱۸ باقی‌مانده</div>
                 </div>
               </div>
+            </div>
+          </section>
+
+          <section class="section" id="proctoring">
+            <div class="section-head">
+              <span class="eyebrow">${icon("camera")} نظارت کامل، جلوی چشم شما</span>
+              <h2>دوربین، رویداد و ریسک — در یک نگاه</h2>
+              <p>هر سیگنال با زمان دقیق سرور ثبت می‌شود؛ می‌توانید تصویر لحظه‌ای بگیرید، تایم‌لاین را ببینید و درباره هر رویداد تصمیم ثبت کنید.</p>
+            </div>
+            <div class="showcase">
+              <div class="showcase-main">
+                <div class="showcase-head">
+                  <div class="row">${badge("زنده", "badge-success badge-live")}<strong style="font-size:12px">پایش آزمون میان‌ترم امنیت نرم‌افزار</strong></div>
+                  <span class="showcase-timer">${icon("clock")} ۳۸:۱۲</span>
+                </div>
+                <div class="showcase-grid">
+                  ${[
+                    { name: "علی رضایی", risk: "کم", tone: "ok", faces: 1, note: "دوربین فعال" },
+                    { name: "مریم کریمی", risk: "متوسط", tone: "warn", faces: 1, note: "۲ تغییر تب" },
+                    { name: "رضا محمدی", risk: "زیاد", tone: "bad", faces: 2, note: "۲ چهره در کادر" },
+                  ].map((p) => `<div class="showcase-person ${p.tone}">
+                    <div class="showcase-cam">${icon("camera")}<span class="showcase-scan"></span><small>${p.faces} چهره</small></div>
+                    <div class="showcase-meta"><strong>${p.name}</strong><small>${p.note}</small><span class="showcase-risk">ریسک ${p.risk}</span></div>
+                  </div>`).join("")}
+                </div>
+                <div class="showcase-feed">
+                  <div class="showcase-event high">${icon("alert")} تشخیص چند چهره <time>۱۲:۴۱</time></div>
+                  <div class="showcase-event medium">${icon("eye")} تغییر تب <time>۱۲:۳۸</time></div>
+                  <div class="showcase-event low">${icon("wifi")} قطع اتصال کوتاه <time>۱۲:۳۱</time></div>
+                </div>
+              </div>
+              <aside class="showcase-side">
+                <div class="showcase-side-card">
+                  <span class="showcase-side-icon">${icon("camera")}</span>
+                  <strong>تصویر فوری</strong>
+                  <p>با یک کلیک از دستگاه شرکت‌کننده تصویر تازه بگیرید؛ حتی وقتی رویدادی ثبت نشده باشد.</p>
+                </div>
+                <div class="showcase-side-card">
+                  <span class="showcase-side-icon accent">${icon("chart")}</span>
+                  <strong>امتیاز ریسک شفاف</strong>
+                  <p>وزن هر سیگنال مشخص است و هیچ نمره‌ای به‌صورت خودکار صادر نمی‌شود.</p>
+                </div>
+                <div class="showcase-side-card">
+                  <span class="showcase-side-icon violet">${icon("lock")}</span>
+                  <strong>حریم خصوصی محترم</strong>
+                  <p>تصاویر فقط برای بررسی انسانی ذخیره و طبق سیاست نگهداری حذف می‌شوند.</p>
+                </div>
+              </aside>
+            </div>
+            <div class="steps">
+              ${[
+                { n: "۱", t: "آزمون بسازید", d: "سوالات، مدت، نمره قبولی و نوع پایش را در یک فرم تعیین کنید." },
+                { n: "۲", t: "لینک امن بفرستید", d: "لینک امضاشده با کد دسترسی؛ بدون افشای سوال یا فهرست شرکت‌کنندگان." },
+                { n: "۳", t: "زنده پایش کنید", d: "دوربین، رویدادهای مرورگر و ریسک را ببینید و نتیجه را عادلانه منتشر کنید." },
+              ].map((step) => `<div class="step"><span class="step-n">${step.n}</span><div><strong>${step.t}</strong><p>${step.d}</p></div></div>`).join("")}
             </div>
           </section>
 
@@ -1020,6 +1086,7 @@
       title: `شروع ${exam.title}`,
       subtitle: "پیش از ورود، موارد دسترسی و پایش را بررسی کنید.",
       body: `<form id="start-exam-form" data-form="start-exam" data-id="${exam.id}" class="stack">
+        ${monitoring ? `<div class="start-hero"><span class="start-hero-icon">${icon(exam.monitoring_mode === "camera" ? "camera" : "monitor")}</span><div><strong>${exam.monitoring_mode === "camera" ? "دوربین شما در طول آزمون فعال است" : "رویدادهای مرورگر شما پایش می‌شود"}</strong><small>${exam.monitoring_mode === "camera" ? "هر ۹۰ ثانیه یک تصویر برای بررسی انسانی ذخیره می‌شود و می‌توانید آن را در پنل کنار آزمون ببینید." : "تغییر تب، خروج از پنجره و خروج از تمام‌صفحه ثبت می‌شود."}</small></div></div>` : ""}
         ${exam.requires_code ? `<div class="field"><label for="start-access-code">کد دسترسی آزمون</label><input class="input dir-ltr" id="start-access-code" name="access_code" maxlength="64" required autocomplete="off" placeholder="کد دریافتی از مدرس" /><p class="field-help">این کد فقط برای شروع آزمون استفاده می‌شود.</p></div>` : ""}
         ${monitoring ? `<div class="consent-box"><div class="consent-head">${icon("shield")}<div><strong>اطلاعیه پایش</strong><p>در این آزمون رویدادهای مرورگر${exam.monitoring_mode === "camera" ? " و دوربین" : ""} برای کمک به بررسی انسانی ثبت می‌شود. امتیاز ریسک اثبات تقلب نیست.</p></div></div><label class="check"><input type="checkbox" name="consent" required /> اطلاعیه را خواندم و با ثبت رویدادهای پایش موافقم.</label></div>` : ""}
         <div class="inline-alert info">${icon("clock")} زمان آزمون پس از شروع، توسط سرور کنترل می‌شود.</div>
@@ -1036,6 +1103,9 @@
       body: JSON.stringify({ access_code: accessCode, consent_version: disclosure.version }),
     });
     closeModal();
+    // Fullscreen must be requested from the click that started the exam, before navigation.
+    state.proctorSecure = attempt.monitoring_mode !== "off";
+    if (state.proctorSecure && localStorage.getItem("eg-autofullscreen") !== "false") window.ExamGuardProctor?.requestFullscreen?.();
     toast("آزمون شروع شد. موفق باشید!", "success", "شروع");
     navigate(`#/attempts/${attempt.id}`);
   }
@@ -1192,7 +1262,7 @@
     const progress = Math.round(answered / questions.length * 100);
     const monitoring = attempt.monitoring_mode !== "off";
 
-    app.innerHTML = `<div class="runner-page">
+    app.innerHTML = `<div class="runner-page ${state.proctorSecure && monitoring ? "secure" : ""}">
       <header class="runner-header">
         <div class="runner-title"><span class="brand-mark">${icon("shield")}</span><div><h1>${esc(attempt.exam.title)}</h1><p>${monitoring ? badge("پایش فعال", "badge-info") : "آزمون بدون پایش"} · ذخیره خودکار پاسخ‌ها</p></div></div>
         <div class="row"><div class="runner-timer" id="runner-timer">${icon("clock")}<strong>--:--</strong></div><button class="btn btn-primary" data-action="submit-attempt">${icon("check")}<span class="runner-submit-text">پایان آزمون</span></button></div>
@@ -1204,6 +1274,7 @@
           <div class="question-footer"><span class="save-state" id="save-state">${icon("checkCircle")} پاسخ‌ها به‌صورت خودکار ذخیره می‌شوند</span><div class="row"><button class="btn" data-action="navigate-question" data-index="${state.questionIndex - 1}" ${state.questionIndex === 0 ? "disabled" : ""}>${icon("arrowRight")} قبلی</button><button class="btn btn-primary" data-action="navigate-question" data-index="${state.questionIndex + 1}" ${state.questionIndex === questions.length - 1 ? "disabled" : ""}>بعدی ${icon("arrowLeft")}</button></div></div>
         </section>
         <aside class="runner-side">
+          ${monitoring ? proctorPanel() : ""}
           <section class="card card-pad"><div class="row-between" style="margin-bottom:14px"><h3 class="panel-title">پیشرفت آزمون</h3><span class="text-primary" style="font-weight:800">${num(progress)}٪</span></div><div class="progress-track"><div class="progress-fill" style="width:${progress}%"></div></div><p class="panel-subtitle" style="margin-top:10px">${num(answered)} از ${num(questions.length)} سوال پاسخ داده شده</p></section>
           <section class="card card-pad"><h3 class="panel-title" style="margin-bottom:14px">نقشه سوالات</h3><div class="palette">${questions.map((item, index) => `<button class="palette-btn ${index === state.questionIndex ? "current" : ""} ${isAnswered(item, attempt.answers?.[item.id]) ? "answered" : ""}" data-action="navigate-question" data-index="${index}" aria-label="سوال ${num(index + 1)}">${num(index + 1)}</button>`).join("")}</div><div class="palette-legend"><span><i></i> بی‌پاسخ</span><span class="answered"><i></i> پاسخ‌داده‌شده</span><span class="current"><i></i> فعلی</span></div></section>
           <section class="card card-pad"><div class="row" style="align-items:flex-start">${icon("info")}<p class="text-soft" style="font-size:11px">پاسخ‌ها پس از هر تغییر ذخیره می‌شوند. پیش از پایان آزمون، پاسخ‌های خود را مرور کنید.</p></div></section>
@@ -1227,6 +1298,162 @@
     };
     updateTimer();
     state.timer = setInterval(updateTimer, 1000);
+    if (attempt.monitoring_mode !== "off") {
+      const secure = state.proctorSecure;
+      requestAnimationFrame(() => {
+        if (!state.proctorActive) startProctoring(attempt);
+        paintProctorLog();
+        if (secure) {
+          const button = document.querySelector('[data-action="proctor-fullscreen"]');
+          if (button) button.classList.add("btn-primary");
+        }
+      });
+    }
+  }
+
+  /* ------------------------------------------------------------------ proctoring */
+
+  const proctorEventLabels = {
+    MONITORING_STARTED: "پایش آغاز شد",
+    MONITORING_DEGRADED: "پایش با محدودیت ادامه دارد",
+    TAB_VISIBILITY_CHANGED: "تغییر تب",
+    TAB_RETURNED: "بازگشت به تب آزمون",
+    WINDOW_FOCUS_LOST: "خروج از پنجره آزمون",
+    FOCUS_RESTORED: "بازگشت تمرکز",
+    FULLSCREEN_ENTERED: "ورود به حالت تمام‌صفحه",
+    FULLSCREEN_EXITED: "خروج از حالت تمام‌صفحه",
+    PAGE_RELOADED: "بارگذاری دوباره صفحه",
+    CONNECTION_INTERRUPTED: "قطع اتصال",
+    RECONNECTED: "اتصال دوباره",
+    FACE_NOT_DETECTED: "چهره در کادر نیست",
+    MULTIPLE_FACES_DETECTED: "بیش از یک چهره",
+    FACE_OUT_OF_FRAME: "چهره خارج از مرکز کادر",
+    CAMERA_INTERRUPTED: "قطع جریان دوربین",
+    CAMERA_OCCLUDED: "دوربین پوشیده یا نور کم",
+    CAMERA_PERMISSION_LOST: "از دست رفتن دسترسی دوربین",
+    AUDIO_ACTIVITY_DETECTED: "صدای محیط شناسایی شد",
+    MICROPHONE_DISCONNECTED: "قطع میکروفون",
+  };
+
+  const proctorSeverity = {
+    FACE_NOT_DETECTED: "medium",
+    MULTIPLE_FACES_DETECTED: "high",
+    FACE_OUT_OF_FRAME: "low",
+    CAMERA_INTERRUPTED: "high",
+    CAMERA_OCCLUDED: "medium",
+    CAMERA_PERMISSION_LOST: "high",
+    TAB_VISIBILITY_CHANGED: "medium",
+    WINDOW_FOCUS_LOST: "low",
+    FULLSCREEN_EXITED: "medium",
+    CONNECTION_INTERRUPTED: "low",
+    AUDIO_ACTIVITY_DETECTED: "low",
+    PAGE_RELOADED: "low",
+  };
+
+  function startProctoring(attempt) {
+    const proctor = window.ExamGuardProctor;
+    if (!proctor || attempt.monitoring_mode === "off") return;
+    state.proctorStatus = null;
+    state.proctorLog = [];
+    state.proctorActive = true;
+    proctor.start({
+      attemptId: attempt.id,
+      monitoringMode: attempt.monitoring_mode,
+      audioMonitoring: Boolean(attempt.audio_monitoring),
+      snapshotInterval: attempt.snapshot_interval_seconds || 90,
+      getAccess: () => getTokens().access,
+      onStatus: (status) => {
+        state.proctorStatus = status;
+        paintProctorPanel(status);
+      },
+      onEvent: (event) => {
+        state.proctorLog.unshift(event);
+        state.proctorLog = state.proctorLog.slice(0, 40);
+        paintProctorLog();
+      },
+      onStream: (stream) => {
+        if (localStorage.getItem("eg-camera-preview") === "false") return;
+        const view = document.getElementById("proctor-view");
+        if (view) {
+          view.classList.remove("is-empty");
+          view.querySelector(".proctor-empty")?.remove();
+          proctor.mountPreview(view, stream);
+        }
+      },
+      onSnapshot: () => {
+        const chip = document.getElementById("proctor-snapshot-chip");
+        if (chip) chip.textContent = "ذخیره شد";
+      },
+      onStop: () => {
+        state.proctorActive = false;
+        state.proctorStatus = null;
+      },
+    }).catch(() => {
+      state.proctorActive = false;
+      paintProctorPanel({ active: false, camera: "unavailable" });
+    });
+  }
+
+  function proctorPanel() {
+    const attempt = state.currentAttempt || {};
+    const camera = attempt.monitoring_mode === "camera";
+    const status = state.proctorStatus || {};
+    const cameraState = status.camera || (camera ? "off" : "off");
+    const camClass = cameraState === "ok" ? "ok" : cameraState === "off" ? "" : "bad";
+    const socketOk = status.socket === "online";
+    return `<section class="proctor-panel" id="proctor-panel" aria-label="پایش آزمون">
+      <div class="proctor-head">
+        <strong>${icon("shield")} ${camera ? "پایش دوربین و مرورگر" : "پایش مرورگر"}</strong>
+        <span class="proctor-state" id="proctor-state">${status.active === false ? "غیرفعال" : "در حال اتصال..."}</span>
+      </div>
+      ${camera ? `<div class="proctor-view is-empty" id="proctor-view">
+        <div class="proctor-empty">${icon("camera")}<span>دوربین در حال اتصال است…<br />دسترسی دوربین را در مرورگر تأیید کنید.</span></div>
+        <span class="proctor-frame-corner tl"></span><span class="proctor-frame-corner tr"></span>
+        <span class="proctor-frame-corner bl"></span><span class="proctor-frame-corner br"></span>
+        <span class="proctor-badge"><span class="dot"></span> زنده</span>
+      </div>` : `<div class="inline-alert info">${icon("eye")} رویدادهای مرورگر (تغییر تب، خروج از پنجره، خارج شدن از تمام‌صفحه) برای بررسی انسانی ثبت می‌شود.</div>`}
+      <div class="proctor-chips">
+        ${camera ? `<span class="proctor-chip ${camClass}">${icon("camera")} ${cameraState === "ok" ? "دوربین فعال" : cameraState === "denied" ? "دسترسی رد شد" : "دوربین قطع"}</span>
+        <span class="proctor-chip ${status.faces > 1 ? "bad" : status.faces === 1 ? "ok" : ""}">${icon("user")} ${status.faces === null || status.faces === undefined ? "در حال تشخیص چهره" : status.faces === 1 ? "یک چهره در کادر" : status.faces === 0 ? "چهره‌ای دیده نمی‌شود" : `${num(status.faces)} چهره`}</span>` : ""}
+        <span class="proctor-chip ${socketOk ? "ok" : "warn"}">${icon("wifi")} ${socketOk ? "ارتباط زنده" : "اتصال مجدد"}</span>
+        <span class="proctor-chip ${attempt.audio_monitoring ? "ok" : ""}">${icon("mic")} ${attempt.audio_monitoring ? `صدا ${Math.round((status.audioLevel || 0) * 100)}٪` : "میکروفون خاموش"}</span>
+      </div>
+      ${camera ? `<div class="proctor-meter" aria-hidden="true"><i id="proctor-audio-meter" style="width:${Math.round((status.audioLevel || 0) * 100)}%"></i></div>` : ""}
+      <div class="proctor-actions">
+        <button class="btn btn-xs" data-action="proctor-fullscreen">${icon("monitor")} تمام‌صفحه</button>
+        <button class="btn btn-xs" data-action="proctor-snapshot">${icon("camera")} تصویر الان</button>
+      </div>
+      <p class="proctor-note">${icon("info")} تصاویر دوره‌ای برای بررسی انسانی ذخیره می‌شود. امتیاز ریسک به‌تنهایی هرگز باعث رد یا قبولی نمی‌شود.</p>
+      <div class="proctor-log" id="proctor-log"></div>
+    </section>`;
+  }
+
+  function paintProctorPanel(status) {
+    const panel = document.getElementById("proctor-panel");
+    if (!panel) return;
+    const label = document.getElementById("proctor-state");
+    if (label) {
+      const active = status.active !== false;
+      label.textContent = active ? "پایش فعال" : status.camera === "denied" ? "دسترسی دوربین رد شد" : "پایش متوقف شد";
+      label.style.color = active ? "var(--success)" : "var(--danger)";
+    }
+    const meter = document.getElementById("proctor-audio-meter");
+    if (meter) meter.style.width = `${Math.round((status.audioLevel || 0) * 100)}%`;
+    const chips = panel.querySelectorAll(".proctor-chip");
+    if (chips.length >= 2) {
+      const faceChip = [...chips].find((chip) => chip.textContent.includes("چهره"));
+      if (faceChip) {
+        const faces = status.faces;
+        faceChip.className = `proctor-chip ${faces > 1 ? "bad" : faces === 1 ? "ok" : ""}`;
+      }
+    }
+    if (status.queued !== undefined) paintProctorLog();
+  }
+
+  function paintProctorLog() {
+    const log = document.getElementById("proctor-log");
+    if (!log) return;
+    log.innerHTML = state.proctorLog.slice(0, 6).map((event) => `<div class="proctor-log-item ${proctorSeverity[event.event_type] || ""}"><span class="dot"></span><span>${esc(proctorEventLabels[event.event_type] || event.event_type)}</span><time>${esc(new Date(event.client_timestamp || Date.now()).toLocaleTimeString("fa-IR", { hour: "2-digit", minute: "2-digit" }))}</time></div>`).join("");
   }
 
   function isAnswered(q, a) {
@@ -1295,6 +1522,11 @@
 
   function renderAttemptResult(attempt) {
     clearInterval(state.timer);
+    if (state.proctorActive) {
+      window.ExamGuardProctor?.stop("finished");
+      state.proctorActive = false;
+      state.proctorStatus = null;
+    }
     const result = attempt.result || {};
     const questions = attempt.questions || [];
     const content = `<div class="page-head"><div><div class="row" style="margin-bottom:8px">${statusBadge(attempt.status)}</div><h2>${esc(attempt.exam.title)}</h2><p>${esc(date(attempt.submitted_at || attempt.expires_at))}</p></div><a class="btn" href="#/attempts">${icon("arrowRight")} بازگشت به تلاش‌ها</a></div>
@@ -1331,17 +1563,94 @@
         const high = participants.filter((p) => p.risk?.level === "high").length;
         const content = `<div class="page-head"><div><div class="row" style="margin-bottom:8px">${badge("زنده", "badge-success badge-live")}<span class="muted">به‌روزرسانی خودکار هر ۸ ثانیه</span></div><h2>${esc(exam.title)}</h2><p>وضعیت شرکت‌کنندگان و رویدادهای اخیر</p></div><div class="page-actions"><button class="btn" data-action="refresh-monitor">${icon("refresh")} به‌روزرسانی</button><a class="btn btn-soft" href="#/exams/${exam.id}">${icon("arrowLeft")} مدیریت آزمون</a></div></div>
           <section class="stats-grid">${statCard({ label: "شرکت‌کنندگان", value: num(participants.length), iconName: "users", color: "primary" })}${statCard({ label: "آنلاین", value: num(online), iconName: "wifi", color: "success" })}${statCard({ label: "ریسک زیاد", value: num(high), iconName: "alert", color: "danger" })}${statCard({ label: "رویدادهای اخیر", value: num(events.length), iconName: "activity", color: "info" })}</section>
+          ${snapshotStrip(id)}
           <div class="monitor-grid">
-            <section class="card"><div class="panel-head" style="padding:22px 22px 0"><div><h3 class="panel-title">شرکت‌کنندگان</h3><p class="panel-subtitle">وضعیت اتصال، دوربین و ریسک</p></div></div>${participants.length ? participants.map((p) => `<div class="participant-row"><div class="participant-person"><span class="avatar">${esc(initials(p.student_name))}</span><div><strong>${esc(p.student_name)}</strong><small>${esc(p.student_email)}</small></div></div><div><span class="status-dot ${p.connection === "online" ? "online" : "offline"}">${p.connection === "online" ? "آنلاین" : "آفلاین"}</span></div><div class="participant-camera"><span class="status-dot ${p.camera === "ok" ? "online" : p.camera === "denied" ? "danger" : "warning"}">${esc(p.camera || "unknown")}</span></div><div><span class="muted">${num((p.counts?.high || 0) + (p.counts?.medium || 0) + (p.counts?.low || 0))} رویداد</span></div><div class="participant-risk">${p.risk ? riskBadge(p.risk.level) : badge("بدون ریسک", "badge-neutral")}</div><a class="btn btn-ghost btn-sm" href="#/report/${p.attempt_id}" aria-label="گزارش ${esc(p.student_name)}">${icon("arrowLeft")}</a></div>`).join("") : emptyState("users", "شرکت‌کننده‌ای وجود ندارد", "پس از شروع دانشجویان، وضعیت آن‌ها اینجا نمایش داده می‌شود.")}</section>
+            <section class="card"><div class="panel-head" style="padding:22px 22px 0"><div><h3 class="panel-title">شرکت‌کنندگان</h3><p class="panel-subtitle">وضعیت اتصال، دوربین و ریسک</p></div></div>${participants.length ? participants.map((p) => `<div class="participant-row"><div class="participant-person"><span class="avatar">${esc(initials(p.student_name))}</span><div><strong>${esc(p.student_name)}</strong><small>${esc(p.student_email)}</small></div></div><div><span class="status-dot ${p.connection === "online" ? "online" : "offline"}">${p.connection === "online" ? "آنلاین" : "آفلاین"}</span></div><div class="participant-camera"><span class="status-dot ${p.camera === "ok" ? "online" : p.camera === "denied" ? "danger" : "warning"}">${esc(p.camera || "unknown")}</span></div><div><span class="muted">${num((p.counts?.high || 0) + (p.counts?.medium || 0) + (p.counts?.low || 0))} رویداد</span></div><div class="participant-risk">${p.risk ? riskBadge(p.risk.level) : badge("بدون ریسک", "badge-neutral")}</div><div class="row" style="gap:4px"><button class="icon-btn" data-action="request-snapshot" data-exam="${id}" data-attempt="${p.attempt_id}" aria-label="درخواست تصویر از ${esc(p.student_name)}" title="درخواست تصویر">${icon("camera")}</button><a class="btn btn-ghost btn-sm" href="#/report/${p.attempt_id}" aria-label="گزارش ${esc(p.student_name)}">${icon("arrowLeft")}</a></div></div>`).join("") : emptyState("users", "شرکت‌کننده‌ای وجود ندارد", "پس از شروع دانشجویان، وضعیت آن‌ها اینجا نمایش داده می‌شود.")}</section>
             <aside class="card card-pad"><div class="panel-head"><div><h3 class="panel-title">رویدادهای اخیر</h3><p class="panel-subtitle">آخرین سیگنال‌های ثبت‌شده</p></div></div><div class="event-feed">${events.length ? events.map((e) => `<div class="event-item"><span class="event-item-icon ${e.severity}">${icon(e.severity === "high" ? "alert" : e.severity === "medium" ? "eye" : "activity")}</span><div class="event-item-copy"><strong>${esc(eventLabels[e.event_type] || e.event_type)}</strong><p>${esc(e.student_name)} · ${esc(e.source_module)}</p></div><time>${esc(timeAgo(e.occurred_at))}</time></div>`).join("") : '<p class="muted">رویدادی ثبت نشده است.</p>'}</div></aside>
           </div>`;
         app.innerHTML = renderShell(content, "monitor", "پایش زنده", exam.title);
+        loadSnapshots(id);
       } catch (error) {
         if (!silent) app.innerHTML = renderShell(errorState(error), "monitor", "پایش زنده");
       }
     };
     await load();
     state.monitorTimer = setInterval(() => load(true), 8000);
+    connectMonitorSocket(id);
+  }
+
+  async function loadReportSnapshots(attemptId) {
+    const grid = document.getElementById("report-snapshot-grid");
+    if (!grid) return;
+    try {
+      const frames = await api(`/attempts/${attemptId}/snapshots/list/`);
+      if (!frames.length) {
+        grid.innerHTML = '<p class="muted" style="grid-column:1/-1;font-size:11px">تصویری برای این تلاش ثبت نشده است. آزمون بدون پایش دوربین بوده یا دسترسی دوربین رد شده است.</p>';
+        return;
+      }
+      grid.innerHTML = frames.map((frame) => `<figure class="snapshot-card" data-action="open-snapshot" data-id="${frame.id}" data-name="${esc(frame.student_name)}"><img src="/api/v1/snapshots/${frame.id}/image/" alt="تصویر پایش" loading="lazy" /><figcaption><span>${esc(frame.trigger === "request" ? "درخواستی" : frame.trigger === "event" ? "رویدادی" : "دوره‌ای")}</span><time>${esc(new Date(frame.captured_at).toLocaleTimeString("fa-IR", { hour: "2-digit", minute: "2-digit" }))}</time></figcaption></figure>`).join("");
+    } catch (error) {
+      grid.innerHTML = `<p class="muted" style="grid-column:1/-1;font-size:11px">${esc(error.message)}</p>`;
+    }
+  }
+
+  async function loadSnapshots(examId) {
+    const strip = document.getElementById("live-snapshots");
+    if (!strip) return;
+    try {
+      const snapshot = await api(`/exams/${examId}/monitor/`);
+      const ids = [...new Set((snapshot.participants || []).map((p) => p.attempt_id))];
+      const lists = await Promise.all(ids.slice(0, 12).map((id) => api(`/attempts/${id}/snapshots/list/`).catch(() => [])));
+      const frames = lists.flat().sort((a, b) => new Date(b.captured_at) - new Date(a.captured_at)).slice(0, 8);
+      if (!frames.length) return;
+      strip.innerHTML = frames.map((frame) => `<figure class="snapshot-card" data-action="open-snapshot" data-id="${frame.id}" data-name="${esc(frame.student_name)}"><img src="/api/v1/snapshots/${frame.id}/image/" alt="تصویر ${esc(frame.student_name)}" loading="lazy" /><figcaption><span>${esc(frame.student_name)}</span><time>${esc(new Date(frame.captured_at).toLocaleTimeString("fa-IR", { hour: "2-digit", minute: "2-digit" }))}</time></figcaption></figure>`).join("");
+    } catch (_) {}
+  }
+
+  function connectMonitorSocket(examId) {
+    if (state.monitorSocket) {
+      try { state.monitorSocket.close(4000); } catch (_) {}
+      state.monitorSocket = null;
+    }
+    api(`/exams/${examId}/monitor-ticket/`, { method: "POST", body: JSON.stringify({}) })
+      .then((ticket) => {
+        const proto = location.protocol === "https:" ? "wss" : "ws";
+        const socket = new WebSocket(`${proto}://${location.host}/ws/exams/${examId}/monitor/?ticket=${encodeURIComponent(ticket.ticket)}`);
+        state.monitorSocket = socket;
+        socket.addEventListener("message", (message) => {
+          let data = null;
+          try { data = JSON.parse(message.data); } catch (_) { return; }
+          if (data.type === "snapshot") {
+            prependLiveSnapshot(data.snapshot);
+            state.snapshotTick += 1;
+          }
+          if (data.type === "event" && data.event?.severity === "high") {
+            toast(`${eventLabels[data.event.event_type] || data.event.event_type} · ${data.event.student_name}`, "warning", "رویداد مهم");
+          }
+        });
+        socket.addEventListener("close", () => {
+          if (state.monitorSocket === socket) state.monitorSocket = null;
+        });
+      })
+      .catch(() => {});
+  }
+
+  function prependLiveSnapshot(snapshot) {
+    const strip = document.getElementById("live-snapshots");
+    if (!strip || !snapshot) return;
+    strip.querySelector(".muted")?.closest("p")?.remove();
+    const figure = document.createElement("figure");
+    figure.className = "snapshot-card";
+    figure.dataset.action = "open-snapshot";
+    figure.dataset.id = snapshot.id;
+    figure.dataset.name = snapshot.student_name || "";
+    figure.innerHTML = `<img src="/api/v1/snapshots/${snapshot.id}/image/" alt="تصویر ${esc(snapshot.student_name || "")}" loading="lazy" /><figcaption><span>${esc(snapshot.student_name || "")}</span><time>${esc(new Date(snapshot.captured_at).toLocaleTimeString("fa-IR", { hour: "2-digit", minute: "2-digit" }))}</time></figcaption>`;
+    strip.prepend(figure);
+    while (strip.children.length > 8) strip.lastElementChild.remove();
+  }
+
+  function snapshotStrip(examId) {
+    return `<section class="card card-pad"><div class="panel-head"><div><h3 class="panel-title">آخرین تصاویر دوربین</h3><p class="panel-subtitle">شواهد زندهٔ پایش برای بررسی انسانی؛ تصاویر تازه‌تر جایگزین می‌شوند.</p></div><div class="row"><button class="btn btn-soft btn-sm" data-action="refresh-monitor">${icon("refresh")} به‌روزرسانی</button></div></div><div class="snapshot-grid" id="live-snapshots"><p class="muted" style="grid-column:1/-1;font-size:11px">در انتظار نخستین تصویر از دستگاه شرکت‌کنندگان… (هر ۹۰ ثانیه یا با درخواست شما)</p></div></section>`;
   }
 
   async function renderNetworkReport(id) {
@@ -1392,8 +1701,10 @@
       const content = `<div class="page-head"><div><h2>گزارش ${esc(report.attempt.student_name)}</h2><p>${esc(report.attempt.exam_title)} · ${esc(date(report.attempt.started_at))}</p></div><a class="btn" href="#/reports">${icon("arrowRight")} بازگشت</a></div>
         <section class="risk-summary" style="margin-bottom:22px"><div class="risk-gauge" style="--risk-score:${risk?.score || 0};--risk-color:${riskInfo.color}"><div class="risk-gauge-copy"><strong>${num(risk?.score || 0)}</strong><small>امتیاز ریسک</small></div></div><div><div class="row" style="margin-bottom:10px">${riskBadge(level)}${badge("برای بررسی انسانی", "badge-neutral")}</div><h3 style="font-size:17px;margin-bottom:8px">${esc(risk?.summary || "سیگنالی ثبت نشده است.")}</h3><p class="text-soft">${esc(report.disclaimer)}</p></div></section>
         <div class="dashboard-grid"><section class="card card-pad"><div class="panel-head"><div><h3 class="panel-title">تایم‌لاین یکپارچه</h3><p class="panel-subtitle">رویدادها، پاسخ‌ها و تصمیم‌های بررسی</p></div></div><div class="timeline">${(report.items || []).map((item) => `<div class="timeline-item"><span class="timeline-marker">${icon(item.kind === "event" ? "eye" : item.kind === "answer" ? "edit" : item.kind === "review" ? "check" : item.kind === "annotation" ? "file" : "clock")}</span><div class="timeline-content"><strong>${esc(item.event_type ? (eventLabels[item.event_type] || item.event_type) : item.kind === "answer" ? `پاسخ سوال ${num(item.question_number)}` : item.kind === "annotation" ? "یادداشت مدرس" : item.kind === "review" ? "بررسی رویداد" : item.label || "رویداد")}</strong><p>${esc(item.text || item.note || (item.kind === "event" ? `${item.severity} · ${item.source_module}` : ""))}</p><time>${esc(date(item.at))}</time></div></div>`).join("")}</div></section>
+        <section class="card card-pad" style="margin-top:18px" id="report-snapshots"><div class="panel-head"><div><h3 class="panel-title">شواهد دوربین</h3><p class="panel-subtitle">تصاویر دوره‌ای ثبت‌شده در طول آزمون</p></div>${badge("فقط برای بررسی انسانی", "badge-neutral")}</div><div class="snapshot-grid" id="report-snapshot-grid"><p class="muted" style="font-size:11px">در حال بارگذاری…</p></div></section>
         <aside class="dashboard-side"><section class="card card-pad"><div class="panel-head"><div><h3 class="panel-title">یادداشت جدید</h3><p class="panel-subtitle">یادداشت به گزارش اضافه می‌شود.</p></div></div><form class="stack" data-form="annotation" data-id="${id}"><div class="field"><label for="annotation-text">متن یادداشت</label><textarea class="textarea" id="annotation-text" name="text" maxlength="2000" required></textarea></div><div id="modal-error" class="field-error"></div><button class="btn btn-primary" type="submit">${icon("plus")} افزودن یادداشت</button></form></section><section class="card card-pad"><h3 class="panel-title" style="margin-bottom:12px">بررسی رویدادها</h3><div class="stack-sm">${(report.items || []).filter((i) => i.kind === "event").slice(0, 6).map((e) => `<div class="row-between"><div><strong style="font-size:11px">${esc(eventLabels[e.event_type] || e.event_type)}</strong><p class="muted" style="font-size:9px">${esc(e.review_status)}</p></div><button class="btn btn-soft btn-sm" data-action="review-event" data-id="${e.id}">بررسی</button></div>`).join("") || '<p class="muted">رویدادی وجود ندارد.</p>'}</div></section></aside></div>`;
       app.innerHTML = renderShell(content, "reports", "گزارش شرکت‌کننده");
+      loadReportSnapshots(id);
     } catch (error) {
       app.innerHTML = renderShell(errorState(error), "reports", "گزارش شرکت‌کننده");
     }
@@ -1406,7 +1717,7 @@
     const reduced = localStorage.getItem("eg-reduce-motion") === "true";
     const content = `<div class="page-head"><div><h2>تنظیمات</h2><p>حساب و ترجیحات نمایش خود را مدیریت کنید.</p></div></div><div class="settings-grid">
       <section class="card card-pad"><div class="panel-head"><div><h3 class="panel-title">اطلاعات حساب</h3><p class="panel-subtitle">نام نمایشی شما در سامانه</p></div>${icon("user")}</div><form class="stack" data-form="profile"><div class="field"><label for="profile-name">نام و نام خانوادگی</label><input class="input" id="profile-name" name="full_name" value="${esc(user.full_name)}" required /></div><div class="field"><label for="profile-email">ایمیل</label><input class="input" id="profile-email" value="${esc(user.email)}" disabled dir="ltr" /></div><div id="modal-error" class="field-error"></div><button class="btn btn-primary" type="submit" style="justify-self:start">${icon("save")} ذخیره تغییرات</button></form></section>
-      <aside class="stack"><section class="card card-pad"><div class="panel-head"><div><h3 class="panel-title">ظاهر و تجربه</h3><p class="panel-subtitle">ترجیحات شما ذخیره می‌شود.</p></div>${icon("sun")}</div><div class="setting-row"><div><strong>پوسته</strong><p>روشن، تاریک یا خودکار</p></div><div class="segmented"><button data-action="set-theme" data-theme-choice="light">روشن</button><button data-action="set-theme" data-theme-choice="dark">تاریک</button><button data-action="set-theme" data-theme-choice="system">خودکار</button></div></div><div class="setting-row"><div><strong>تراکم رابط</strong><p>میزان فاصله بین عناصر</p></div><div class="segmented"><button data-action="set-density" data-density-choice="comfortable">راحت</button><button data-action="set-density" data-density-choice="compact">فشرده</button></div></div><div class="setting-row"><div><strong>کاهش انیمیشن</strong><p>کاهش حرکت‌های غیرضروری</p></div><label class="switch"><input type="checkbox" data-action="toggle-motion" ${reduced ? "checked" : ""} /><span></span></label></div></section><section class="card card-pad"><h3 class="panel-title" style="margin-bottom:8px">نشست</h3><p class="text-soft" style="margin-bottom:16px">از حساب خود در این دستگاه خارج شوید.</p><button class="btn btn-danger" data-action="logout">${icon("logout")} خروج از حساب</button></section></aside>
+      <aside class="stack"><section class="card card-pad"><div class="panel-head"><div><h3 class="panel-title">ظاهر و تجربه</h3><p class="panel-subtitle">ترجیحات شما ذخیره می‌شود.</p></div>${icon("sun")}</div><div class="setting-row"><div><strong>پوسته</strong><p>روشن، تاریک یا خودکار</p></div><div class="segmented"><button data-action="set-theme" data-theme-choice="light">روشن</button><button data-action="set-theme" data-theme-choice="dark">تاریک</button><button data-action="set-theme" data-theme-choice="system">خودکار</button></div></div><div class="setting-row"><div><strong>تراکم رابط</strong><p>میزان فاصله بین عناصر</p></div><div class="segmented"><button data-action="set-density" data-density-choice="comfortable">راحت</button><button data-action="set-density" data-density-choice="compact">فشرده</button></div></div><div class="setting-row"><div><strong>کاهش انیمیشن</strong><p>کاهش حرکت‌های غیرضروری</p></div><label class="switch"><input type="checkbox" data-action="toggle-motion" ${reduced ? "checked" : ""} /><span></span></label></div></section><section class="card card-pad"><div class="panel-head"><div><h3 class="panel-title">پایش و حریم خصوصی</h3><p class="panel-subtitle">درباره آنچه در آزمون‌های تحت پایش ثبت می‌شود.</p></div>${icon("shield")}</div><div class="setting-row"><div><strong>پیش‌نمایش دوربین</strong><p>نمایش تصویر خودتان گوشه صفحه آزمون</p></div><label class="switch"><input type="checkbox" data-action="toggle-preview" ${localStorage.getItem("eg-camera-preview") !== "false" ? "checked" : ""} /><span></span></label></div><div class="setting-row"><div><strong>ورود خودکار به تمام‌صفحه</strong><p>در شروع آزمون‌های تحت پایش</p></div><label class="switch"><input type="checkbox" data-action="toggle-autofs" ${localStorage.getItem("eg-autofullscreen") !== "false" ? "checked" : ""} /><span></span></label></div><div class="stack-sm" style="margin-top:12px">${["تصاویر دوربین فقط برای بررسی انسانی ذخیره می‌شوند و هرگز روی سرور تحلیل هویتی نمی‌شوند.", "رویدادهای مرورگر (تغییر تب، خروج از پنجره، خروج از تمام‌صفحه) با زمان سرور ثبت می‌شوند.", "امتیاز ریسک اثبات تقلب نیست و به‌تنهایی سبب رد یا قبولی نمی‌شود.", "داده‌های پایش طبق سیاست نگهداری سامانه به‌صورت خودکار حذف می‌شوند."].map((item) => `<p class="text-soft" style="font-size:10.5px;display:flex;gap:6px">${icon("checkCircle")}${esc(item)}</p>`).join("")}</div></section><section class="card card-pad"><h3 class="panel-title" style="margin-bottom:8px">نشست</h3><p class="text-soft" style="margin-bottom:16px">از حساب خود در این دستگاه خارج شوید.</p><button class="btn btn-danger" data-action="logout">${icon("logout")} خروج از حساب</button></section></aside>
     </div>`;
     app.innerHTML = renderShell(content, "settings", "تنظیمات");
     document.querySelectorAll("[data-theme-choice]").forEach((btn) => btn.classList.toggle("active", btn.dataset.themeChoice === theme));
@@ -1675,6 +1986,33 @@
         el.disabled = false;
         toast(error.message, "error");
       }
+    } else if (action === "open-snapshot") {
+      openModal({
+        title: `تصویر پایش · ${el.dataset.name || "شرکت‌کننده"}`,
+        subtitle: "این تصویر فقط برای بررسی انسانی است و به‌تنهایی اثبات تقلب نیست.",
+        size: "modal-lg",
+        body: `<div style="border:1px solid var(--border-strong);border-radius:var(--radius-md);overflow:hidden;background:#05070f"><img src="/api/v1/snapshots/${el.dataset.id}/image/" alt="تصویر پایش" style="width:100%" /></div>`,
+        footer: `<button class="btn btn-primary" data-action="close-modal">بستن</button>`,
+      });
+    } else if (action === "proctor-fullscreen") {
+      const proctor = window.ExamGuardProctor;
+      if (document.fullscreenElement) proctor?.exitFullscreen?.();
+      else proctor?.requestFullscreen?.();
+    } else if (action === "proctor-snapshot") {
+      el.disabled = true;
+      const result = await window.ExamGuardProctor?.captureSnapshot("request");
+      el.disabled = false;
+      toast(result ? "تصویر ثبت و برای بررسی ذخیره شد." : "ثبت تصویر ممکن نشد؛ وضعیت دوربین را بررسی کنید.", result ? "success" : "warning", "پایش");
+    } else if (action === "request-snapshot") {
+      el.disabled = true;
+      try {
+        const result = await api(`/exams/${el.dataset.exam}/request-snapshot/`, { method: "POST", body: JSON.stringify({ attempt_id: el.dataset.attempt }) });
+        toast(result.detail, result.delivered ? "success" : "warning", "درخواست تصویر");
+      } catch (error) {
+        toast(error.message, "error");
+      } finally {
+        el.disabled = false;
+      }
     } else if (action === "refresh-monitor") render();
     else if (action === "set-theme") applyTheme(el.dataset.themeChoice);
     else if (action === "set-density") setDensity(el.dataset.densityChoice);
@@ -1703,6 +2041,8 @@
   function handleChange(event) {
     const el = event.target;
     if (el.dataset.action === "toggle-motion") setReducedMotion(el.checked);
+    else if (el.dataset.action === "toggle-preview") localStorage.setItem("eg-camera-preview", String(el.checked));
+    else if (el.dataset.action === "toggle-autofs") localStorage.setItem("eg-autofullscreen", String(el.checked));
   }
 
   function handleKeydown(event) {

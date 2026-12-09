@@ -14,6 +14,11 @@ MAX_MESSAGES_PER_MINUTE = 240
 CLIENT_CLOSE = 4000  # intentional close by our client: no "interrupted" event
 
 
+def attempt_group(attempt_id) -> str:
+    """Per-attempt group used to push on-demand instructions (e.g. "take a photo now")."""
+    return f"attempt_{attempt_id}"
+
+
 class _TicketedConsumer(AsyncJsonWebsocketConsumer):
     kind = ""
 
@@ -49,6 +54,7 @@ class AttemptEventsConsumer(_TicketedConsumer):
         self.exam_id = info["exam_id"]
         await self.accept()
         self.accepted = True
+        await self.channel_layer.group_add(attempt_group(self.attempt_id), self.channel_name)
         status = await database_sync_to_async(services.set_ws)(self.attempt_id, True)
         await self._to_monitors("monitor.status", {"status": status})
         await self._observe_ip()
@@ -90,9 +96,14 @@ class AttemptEventsConsumer(_TicketedConsumer):
             )
             await self._to_monitors("monitor.status", {"status": status})
 
+    async def attempt_snapshot_request(self, message):
+        """An instructor asked for a fresh frame from this device."""
+        await self.send_json({"type": "snapshot_request", "reason": message.get("reason", "instructor_request")})
+
     async def disconnect(self, code):
         if not getattr(self, "accepted", False):
             return
+        await self.channel_layer.group_discard(attempt_group(self.attempt_id), self.channel_name)
         status = await database_sync_to_async(services.set_ws)(self.attempt_id, False)
         await self._to_monitors("monitor.status", {"status": status})
         if code != CLIENT_CLOSE:
@@ -118,7 +129,28 @@ class MonitorConsumer(_TicketedConsumer):
         await self.accept()
 
     async def receive_json(self, content, **kwargs):
-        return None
+        """The only thing an instructor may send: "take a photo from this participant"."""
+        if content.get("type") != "snapshot_request":
+            return None
+        attempt_id = str(content.get("attempt_id") or "")
+        if not attempt_id or not await self._owns(attempt_id):
+            return await self.send_json({"type": "error", "detail": "attempt_not_in_exam"})
+        await self.channel_layer.group_send(
+            attempt_group(attempt_id),
+            {"type": "attempt.snapshot_request", "reason": "instructor_request"},
+        )
+        return await self.send_json({"type": "snapshot_requested", "attempt_id": attempt_id})
+
+    async def _owns(self, attempt_id) -> bool:
+        from attempts.models import Attempt
+
+        def check():
+            return Attempt.objects.filter(pk=attempt_id, exam_id=self.exam_id).exists()
+
+        return await database_sync_to_async(check)()
+
+    async def monitor_snapshot(self, message):
+        await self.send_json({"type": "snapshot", "snapshot": message["snapshot"]})
 
     async def disconnect(self, code):
         if getattr(self, "joined", False):

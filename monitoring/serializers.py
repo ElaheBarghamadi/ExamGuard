@@ -25,3 +25,20 @@ class EventInSerializer(serializers.Serializer):
 
 class BatchSerializer(serializers.Serializer):
     events = serializers.ListField(child=serializers.DictField(), max_length=50, allow_empty=False)
+
+
+class SnapshotUploadSerializer(serializers.Serializer):
+    """A single frame plus the on-device hints that come with it.
+
+    ``face_count`` and ``brightness`` are computed in the browser (Shape Detection API /
+    canvas sampling). They are hints for a human reviewer; the server never trusts them
+    as proof and never derives a verdict from them.
+    """
+
+    frame = serializers.FileField()
+    trigger = serializers.ChoiceField(
+        choices=["interval", "event", "request", "consent"], required=False, default="interval"
+    )
+    captured_at = serializers.DateTimeField(required=False, allow_null=True, default=None)
+    face_count = serializers.IntegerField(required=False, allow_null=True, default=None, min_value=0, max_value=20)
+    brightness = serializers.FloatField(required=False, allow_null=True, default=None, min_value=0, max_value=1)

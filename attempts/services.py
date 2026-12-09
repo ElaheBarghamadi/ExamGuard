@@ -3,6 +3,7 @@ import random
 from datetime import timedelta
 from decimal import Decimal
 
+from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
@@ -229,6 +230,7 @@ def attempt_payload(attempt):
     return {
         "id": str(attempt.id), "exam": {"id": str(exam.id), "title": exam.title},
         "status": attempt.status, "monitoring_mode": exam.monitoring_mode, "audio_monitoring": exam.audio_monitoring,
+        "snapshot_interval_seconds": getattr(settings, "SNAPSHOT_INTERVAL_SECONDS", 90) if exam.monitoring_mode == "camera" else 0,
         "started_at": attempt.started_at, "expires_at": attempt.expires_at,
         "server_time": now, "remaining_seconds": remaining,
         "questions": questions, "answers": answers, "result": result_payload(attempt),
