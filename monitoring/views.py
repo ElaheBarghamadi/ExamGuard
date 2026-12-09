@@ -1,8 +1,12 @@
 from collections import defaultdict
 
+from django.db.models import Count
+
 from django.conf import settings
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
@@ -16,7 +20,7 @@ from risk_engine.models import RiskAssessment
 from audit.services import record
 from exams.views import scoped_exams
 
-from . import images, services
+from . import images, presence as presence_service, services
 from .disclosure import DISCLOSURE_VERSION
 from .models import CameraSnapshot, MonitoringEvent
 from .serializers import BatchSerializer, SnapshotUploadSerializer
@@ -98,17 +102,106 @@ class MonitorSnapshotView(_InstructorExam):
             if len(recent[e.attempt_id]) < 5:
                 recent[e.attempt_id].append(services.event_payload(e))
         risks = {r.attempt_id: r for r in RiskAssessment.objects.filter(attempt_id__in=ids)}
+        frame_counts = dict(
+            CameraSnapshot.objects.filter(attempt_id__in=ids).values_list("attempt_id").annotate(n=Count("id"))
+        )
+        latest_frames = {}
+        for frame in CameraSnapshot.objects.filter(attempt_id__in=ids).order_by("-captured_at")[:400]:
+            latest_frames.setdefault(frame.attempt_id, frame)
         rows = []
         for a in attempts:
-            st = services.public_status(a.id)
+            st = services.public_status_with_presence(a.id)
             rows.append({
                 "attempt_id": str(a.id), "student_name": a.student.full_name, "student_email": a.student.email,
                 "status": a.status, "camera": st["camera"], "microphone": st["microphone"],
                 "connection": st["connection"], "last_seen": st["last_seen"],
+                "presence": st.get("presence"),
+                "snapshot_count": frame_counts.get(a.id, 0),
+                "latest_snapshot_at": latest_frames[a.id].captured_at.isoformat() if a.id in latest_frames else None,
+                "latest_snapshot_id": str(latest_frames[a.id].id) if a.id in latest_frames else None,
                 "counts": counts[a.id], "recent_events": recent[a.id],
                 "risk": ({"score": risks[a.id].score, "level": risks[a.id].level} if a.id in risks else None),
             })
         return Response({"exam": {"id": str(exam.id), "title": exam.title, "monitoring_mode": exam.monitoring_mode}, "participants": rows})
+
+
+class PresenceHeartbeatView(_StudentAttempt):
+    """The examinee's device reports whether a face is in frame.
+
+    The server decides whether the attempt is paused; the client only reports a
+    sensor reading. A face observation also leaves a short-lived unlock ticket, so
+    a paused student can resume once the camera sees them again.
+    """
+
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "events"
+
+    def post(self, request, pk):
+        attempt = self.attempt(request, pk)
+        if attempt.status != AttemptStatus.IN_PROGRESS:
+            return Response({"code": "attempt_closed", "detail": "آزمون بسته شده است."}, status=409)
+        face_present = bool(request.data.get("face_present"))
+        raw_count = request.data.get("face_count")
+        try:
+            face_count = int(raw_count) if raw_count is not None else None
+        except (TypeError, ValueError):
+            face_count = None
+        camera = request.data.get("camera")
+        services.update_status(attempt.id, camera=camera, face=face_present, ws=False)
+        state = presence_service.observe(attempt, face_present, face_count=face_count)
+        attempt = presence_service.maybe_auto_submit(attempt)
+        if attempt.status != AttemptStatus.IN_PROGRESS:
+            return Response({"presence": state, "closed": True, "status": attempt.status})
+        remaining = max(0, int((attempt.expires_at - timezone.now()).total_seconds()))
+        return Response({"presence": state, "remaining_seconds": remaining, "status": attempt.status})
+
+    def get(self, request, pk):
+        attempt = self.attempt(request, pk)
+        return Response({"presence": presence_service.payload(attempt)})
+
+
+class ResumeAttemptView(_StudentAttempt):
+    """Explicit "I am back" button. Works only after a real face was reported."""
+
+    def post(self, request, pk):
+        attempt = self.attempt(request, pk)
+        if attempt.status != AttemptStatus.IN_PROGRESS:
+            return Response({"code": "attempt_closed", "detail": "آزمون بسته شده است."}, status=409)
+        attempt = presence_service.resume(attempt, reason="student_confirmed")
+        return Response(
+            {
+                "presence": presence_service.payload(attempt),
+                "resumed": not attempt.paused_at,
+                "detail": "آزمون ادامه یافت." if not attempt.paused_at else "هنوز چهره‌ای دیده نشده است؛ در کادر دوربین قرار بگیرید.",
+            }
+        )
+
+
+class ExamLiveSnapshotView(_InstructorExam):
+    """Latest frames of every participant of an exam, for the live wall.
+
+    One request instead of one per participant, so the instructor panel can poll
+    this every few seconds without hammering the server.
+    """
+
+    def get(self, request, pk):
+        exam = self.exam(request, pk)
+        since = request.query_params.get("since")
+        limit = min(int(request.query_params.get("limit", 12) or 12), 60)
+        qs = CameraSnapshot.objects.filter(exam=exam).select_related("student")
+        if since:
+            # A "+" in a query string decodes to a space, so "…+00:00" arrives as
+            # "… 00:00" and parse_datetime would silently return None.
+            parsed = parse_datetime(since.replace(" ", "+"))
+            if parsed is not None:
+                qs = qs.filter(captured_at__gt=parsed)
+        frames = list(qs.order_by("-captured_at")[:limit])
+        return Response(
+            {
+                "server_time": timezone.now().isoformat(),
+                "frames": [services.snapshot_payload_with_url(f, viewer_can_presign=False) for f in frames],
+            }
+        )
 
 
 class AttemptEventsListView(APIView):
@@ -199,7 +292,38 @@ class PendingSnapshotRequestView(_StudentAttempt):
 
     def get(self, request, pk):
         attempt = self.attempt(request, pk)
-        return Response({"requested": services.take_snapshot_request(attempt.id)})
+        live_seconds = services.take_live_preview(attempt.id)
+        return Response(
+            {
+                "requested": services.take_snapshot_request(attempt.id),
+                "live_preview_seconds": live_seconds,
+            }
+        )
+
+
+class LivePreviewView(_InstructorExam):
+    """Start (or extend) a live stream of one participant for the instructor.
+
+    This is the "go and look at the student right now" button: instead of waiting
+    for the 90-second periodic frame, the device sends a small JPEG roughly every
+    second while the instructor keeps the panel open.
+    """
+
+    def post(self, request, pk):
+        self.exam(request, pk)
+        attempt = get_object_or_404(Attempt.objects.select_related("student"), pk=request.data.get("attempt_id"), exam_id=pk)
+        seconds = int(request.data.get("seconds") or services.LIVE_PREVIEW_DEFAULT_SECONDS)
+        online = services.public_status(attempt.id)["connection"] == "online"
+        pushed = services.request_live_preview(attempt.id, seconds)
+        record(request.user, "monitoring.live_preview_started", request=request, target=attempt)
+        return Response(
+            {
+                "attempt_id": str(attempt.id),
+                "seconds": max(5, min(seconds, 120)),
+                "pushed_over_socket": pushed,
+                "detail": "نمای زنده آغاز شد." if online else "دستگاه دانشجو آفلاین است؛ تصاویر دوره‌ای نمایش داده می‌شود.",
+            }
+        )
 
 
 class AttemptSnapshotsView(APIView):

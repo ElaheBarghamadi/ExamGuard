@@ -97,10 +97,25 @@ def ensure_active(attempt):
         raise AttemptError("attempt_closed", 409, "زمان آزمون به پایان رسیده یا آزمون ثبت شده است.")
 
 
+def _presence_lock(attempt):
+    """Refuse writes while a camera-monitored attempt is paused (no face in frame).
+
+    The decision is server-side state, so it survives a reload and cannot be
+    edited away in the browser. ``force`` is never accepted from the client.
+    """
+    if attempt.paused_at and attempt.exam.monitoring_mode == "camera":
+        raise AttemptError(
+            "presence_required",
+            423,
+            "تا زمانی که دوربین چهره‌ی شما را نبیند، امکان پاسخ‌دادن وجود ندارد.",
+        )
+
+
 def save_answer(attempt, data):
     # Expiry finalization must commit before AttemptError is raised; therefore
     # the answer/revision write gets its own narrower transaction below.
     ensure_active(attempt)
+    _presence_lock(attempt)
     q = Question.objects.filter(pk=data["question"], exam_id=attempt.exam_id).first()
     if q is None:
         raise AttemptError("unknown_question", 400, "سوال نامعتبر است.")
@@ -227,9 +242,13 @@ def attempt_payload(attempt):
     }
     in_progress = attempt.status == AttemptStatus.IN_PROGRESS
     remaining = max(0, int((attempt.expires_at - now).total_seconds())) if in_progress else 0
+    from monitoring import presence as presence_service
+
+    payload_presence = presence_service.payload(attempt) if in_progress else {"required": False, "paused": False}
     return {
         "id": str(attempt.id), "exam": {"id": str(exam.id), "title": exam.title},
         "status": attempt.status, "monitoring_mode": exam.monitoring_mode, "audio_monitoring": exam.audio_monitoring,
+        "presence": payload_presence,
         "snapshot_interval_seconds": getattr(settings, "SNAPSHOT_INTERVAL_SECONDS", 90) if exam.monitoring_mode == "camera" else 0,
         "started_at": attempt.started_at, "expires_at": attempt.expires_at,
         "server_time": now, "remaining_seconds": remaining,

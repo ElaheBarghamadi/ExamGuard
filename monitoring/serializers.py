@@ -37,7 +37,7 @@ class SnapshotUploadSerializer(serializers.Serializer):
 
     frame = serializers.FileField()
     trigger = serializers.ChoiceField(
-        choices=["interval", "event", "request", "consent"], required=False, default="interval"
+        choices=["interval", "event", "request", "consent", "live"], required=False, default="interval"
     )
     captured_at = serializers.DateTimeField(required=False, allow_null=True, default=None)
     face_count = serializers.IntegerField(required=False, allow_null=True, default=None, min_value=0, max_value=20)

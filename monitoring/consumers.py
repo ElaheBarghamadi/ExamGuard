@@ -5,6 +5,7 @@ from urllib.parse import parse_qs
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 
+from attempts.models import Attempt
 from network_intelligence import services as net
 from network_intelligence.ip import client_ip
 
@@ -92,9 +93,39 @@ class AttemptEventsConsumer(_TicketedConsumer):
                 await self._to_monitors("monitor.event", {"event": e})
         elif kind == "heartbeat":
             status = await database_sync_to_async(services.record_heartbeat)(
-                self.attempt_id, content.get("camera"), content.get("microphone")
+                self.attempt_id, content.get("camera"), content.get("microphone"),
+                face_visible=content.get("face_present"),
             )
             await self._to_monitors("monitor.status", {"status": status})
+            await self._apply_presence(content.get("face_present"), content.get("face_count"))
+        elif kind == "presence":
+            await self._apply_presence(content.get("face_present"), content.get("face_count"))
+
+    async def _apply_presence(self, face_present, face_count):
+        """Server-side presence gate, pushed back to the device immediately."""
+        from . import presence
+
+        def run():
+            attempt = Attempt.objects.select_related("exam").filter(pk=self.attempt_id).first()
+            if attempt is None or attempt.status != "in_progress":
+                return None
+            state = presence.observe(attempt, bool(face_present), face_count=face_count)
+            state_after = presence.maybe_auto_submit(attempt)
+            return {"presence": state, "status": state_after.status}
+
+        result = await database_sync_to_async(run)()
+        if result is None:
+            return
+        await self.send_json({"type": "presence", **result})
+        await self._to_monitors("monitor.presence", {"presence": result["presence"]})
+
+    async def attempt_live_preview(self, message):
+        """An instructor opened the live view: stream frames for a few seconds."""
+        await self.send_json({"type": "live_preview", "seconds": message.get("seconds", 30)})
+
+    async def attempt_presence_update(self, message):
+        """REST-side changes (resume button, polling) reach the socket too."""
+        await self.send_json({"type": "presence", "presence": message.get("presence", {})})
 
     async def attempt_snapshot_request(self, message):
         """An instructor asked for a fresh frame from this device."""
@@ -161,6 +192,9 @@ class MonitorConsumer(_TicketedConsumer):
 
     async def monitor_status(self, message):
         await self.send_json({"type": "status", "status": message["status"]})
+
+    async def monitor_presence(self, message):
+        await self.send_json({"type": "presence", "presence": message.get("presence", {})})
 
     async def monitor_risk(self, message):
         await self.send_json({"type": "risk", "risk": message["risk"]})

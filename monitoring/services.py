@@ -71,16 +71,27 @@ def public_status(attempt_id, st=None) -> dict:
     else:
         conn = "online" if st.get("ws") and time.time() - last < ONLINE_WINDOW else "offline"
     return {
-        "attempt_id": str(attempt_id), "camera": st.get("camera", "unknown"),
+        "attempt_id": str(attempt_id), "camera": st.get("camera", "unknown"), "face": st.get("face"),
         "microphone": st.get("microphone", "off"), "connection": conn, "last_seen": last,
     }
 
 
-def record_heartbeat(attempt_id, camera, microphone) -> dict:
+def record_heartbeat(attempt_id, camera, microphone, *, face_visible=None, face_count=None) -> dict:
     camera = camera if camera in CAMERA_STATES else None
     microphone = microphone if microphone in MIC_STATES else None
-    update_status(attempt_id, camera=camera, microphone=microphone, ws=True)
+    update_status(attempt_id, camera=camera, microphone=microphone, ws=True, face=face_visible)
     return public_status(attempt_id)
+
+
+def public_status_with_presence(attempt_id) -> dict:
+    """Status for the instructor panel, including the presence gate."""
+    from . import presence
+
+    attempt = Attempt.objects.select_related("exam").filter(pk=attempt_id).first()
+    status = public_status(attempt_id)
+    if attempt is not None:
+        status["presence"] = presence.payload(attempt)
+    return status
 
 
 def set_ws(attempt_id, connected: bool) -> dict:
@@ -197,7 +208,7 @@ def exam_group(exam_id) -> str:
 
 
 def broadcast(exam_id, kind: str, payload: dict):
-    """kind: 'monitor.event' | 'monitor.status' | 'monitor.snapshot' (sync helper for REST views)."""
+    """kind: 'monitor.event' | 'monitor.status' | 'monitor.snapshot' | 'monitor.presence'."""
     layer = get_channel_layer()
     if layer is not None:
         async_to_sync(layer.group_send)(exam_group(exam_id), {"type": kind, **payload})
@@ -230,6 +241,40 @@ def request_snapshot(attempt_id, reason="instructor_request") -> bool:
         return False
     async_to_sync(layer.group_send)(_group(attempt_id), {"type": "attempt.snapshot_request", "reason": reason})
     return True
+
+
+LIVE_PREVIEW_TTL = 45
+LIVE_PREVIEW_DEFAULT_SECONDS = 30
+
+
+def request_live_preview(attempt_id, seconds=LIVE_PREVIEW_DEFAULT_SECONDS) -> bool:
+    """Ask a device to stream small frames for a while (instructor "watch now").
+
+    A cache flag covers hosts without WebSockets: the device polls it and starts
+    streaming on its own, so the instructor never has to wait 90 seconds for the
+    periodic snapshot.
+    """
+    from .consumers import attempt_group as _group
+
+    seconds = max(5, min(int(seconds or LIVE_PREVIEW_DEFAULT_SECONDS), 120))
+    cache.set(f"livepreview:{attempt_id}", seconds, LIVE_PREVIEW_TTL)
+    layer = get_channel_layer()
+    if layer is None:
+        return False
+    async_to_sync(layer.group_send)(
+        _group(attempt_id), {"type": "attempt.live_preview", "seconds": seconds}
+    )
+    return True
+
+
+def take_live_preview(attempt_id):
+    """Seconds of streaming requested by an instructor, once (or None)."""
+    value = cache.get(f"livepreview:{attempt_id}")
+    if value is None:
+        return None
+    if not cache.delete(f"livepreview:{attempt_id}"):
+        return None
+    return int(value)
 
 
 def deliver_snapshot_request(attempt_id) -> bool:

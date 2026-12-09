@@ -27,6 +27,11 @@ class Attempt(models.Model):
     last_ip = models.GenericIPAddressField(null=True, blank=True)
     question_order = models.JSONField(default=list)
     option_orders = models.JSONField(default=dict)
+    # Paused while the proctor could not see a face. Timers keep running: the
+    # deadline is authoritative and never extended, so pausing can only cost time.
+    paused_at = models.DateTimeField(null=True, blank=True)
+    pause_reason = models.CharField(max_length=40, blank=True)
+    presence_strikes = models.PositiveSmallIntegerField(default=0)
 
     class Meta:
         constraints = [

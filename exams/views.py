@@ -196,3 +196,64 @@ class InstructorDashboardView(APIView):
                 "needs_grading": attempts.filter(needs_grading=True).exclude(status=AttemptStatus.IN_PROGRESS).count(),
             },
         })
+
+
+class CalendarView(APIView):
+    """Jalali calendar feed: exams as events + per-day agenda.
+
+    Query: ``?start=YYYY-MM-DD&end=YYYY-MM-DD`` (Gregorian ISO bounds).
+    The UI sends the Gregorian bounds of the Jalali month it is showing.
+    """
+
+    permission_classes = [IsInstructor]
+
+    def get(self, request):
+        from datetime import date as date_cls
+
+        from . import calendar as calendar_service
+
+        exams = scoped_exams(request.user)
+        attempts = Attempt.objects.filter(exam__in=exams)
+        start = end = None
+        try:
+            if request.query_params.get("start"):
+                start = date_cls.fromisoformat(request.query_params["start"])
+            if request.query_params.get("end"):
+                end = date_cls.fromisoformat(request.query_params["end"])
+        except ValueError:
+            return Response({"code": "bad_range", "detail": "بازهٔ تاریخ نامعتبر است."}, status=400)
+
+        rows = calendar_service.events(exams, start=start, end=end)
+        day = request.query_params.get("day")
+        agenda = calendar_service.day_agenda(exams, attempts, day) if day else None
+        return Response(
+            {
+                "events": rows,
+                "agenda": agenda,
+                "server_time": timezone.now().isoformat(),
+            }
+        )
+
+
+class StatisticsView(APIView):
+    """Numbers for the statistics dashboard (all roles, scoped to what they can see)."""
+
+    permission_classes = [IsInstructor]
+
+    def get(self, request):
+        from . import calendar as calendar_service
+
+        exams = scoped_exams(request.user)
+        attempts = Attempt.objects.filter(exam__in=exams)
+        try:
+            days = max(7, min(int(request.query_params.get("days", 30)), 365))
+        except ValueError:
+            days = 30
+        return Response(
+            {
+                "stats": calendar_service.month_stats(exams, attempts, days=days),
+                "trend": calendar_service.trend(attempts, days=min(days, 30)),
+                "monthly": calendar_service.monthly_summary(attempts),
+                "generated_at": timezone.now().isoformat(),
+            }
+        )

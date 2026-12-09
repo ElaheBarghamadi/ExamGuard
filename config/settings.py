@@ -222,6 +222,24 @@ STORAGES = {
 }
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
+# --- Presence gate (camera proctoring) ---
+# While a camera-monitored attempt is running, the examinee's answers are locked
+# and the page is dimmed as soon as the server stops seeing a live face. The
+# lock is server-side state, so it holds across a page reload or a new device.
+#   REQUIRE_FACE_PRESENCE=1  lock answers when no face is visible
+#   PRESENCE_HOLD_OFF_SECONDS  how long to wait before locking (camera warm-up,
+#                              a quick lean out of frame, a blink of the detector)
+#   PRESENCE_GRACE_SECONDS     how long a heartbeat without a face keeps the
+#                              attempt unlocked
+#   PRESENCE_MAX_SECONDS       0 = wait indefinitely; otherwise auto-submit the
+#                              attempt after being hidden this long
+PRESENCE_REQUIRED = env("REQUIRE_FACE_PRESENCE", "1") == "1"
+PRESENCE_HOLD_OFF_SECONDS = int(env("PRESENCE_HOLD_OFF_SECONDS", "5"))
+PRESENCE_GRACE_SECONDS = int(env("PRESENCE_GRACE_SECONDS", "4"))
+PRESENCE_MAX_SECONDS = int(env("PRESENCE_MAX_SECONDS", "0"))
+PRESENCE_STRIKE_LIMIT = int(env("PRESENCE_STRIKE_LIMIT", "10"))  # 0 disables the strike rule
+PRESENCE_TICKET_TTL = 90  # seconds a paused student may remain unlocked without a fresh face
+
 CELERY_BEAT_SCHEDULE = {
     "auto-submit-expired-attempts": {"task": "attempts.tasks.auto_submit_expired", "schedule": 60.0},
 }
