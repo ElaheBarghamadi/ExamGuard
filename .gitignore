@@ -9,18 +9,21 @@ __pycache__/
 *.egg-info/
 *.py[cod]
 *.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal
+*.sqlite3-journal
 backend/.venv/
 .venv/
 backend/staticfiles/
+staticfiles/
 backend/media/
-
+media/
 # Next.js / Node
 .tools/
 node_modules/
 .next/
 out/
 coverage/
-
 # Tooling and OS
 .cache/
 .npm/
@@ -32,5 +35,4 @@ coverage/
 .DS_Store
 .vscode/
 .idea/
-
 !.env.local.example

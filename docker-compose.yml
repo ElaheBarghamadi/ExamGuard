@@ -1,40 +1,106 @@
+x-app-environment: &app-environment
+  DJANGO_SECRET_KEY: "${DJANGO_SECRET_KEY:-dev-only-secret-key-change-before-production-1234567890}"
+  DJANGO_DEBUG: "${DJANGO_DEBUG:-1}"
+  DJANGO_ALLOWED_HOSTS: "${DJANGO_ALLOWED_HOSTS:-*}"
+  DJANGO_SSL_REDIRECT: "${DJANGO_SSL_REDIRECT:-0}"
+  DB_ENGINE: "${DB_ENGINE:-postgres}"
+  POSTGRES_DB: "${POSTGRES_DB:-examguard}"
+  POSTGRES_USER: "${POSTGRES_USER:-examguard}"
+  POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-examguard}"
+  POSTGRES_HOST: "${POSTGRES_HOST:-db}"
+  POSTGRES_PORT: "${POSTGRES_PORT:-5432}"
+  EG_ASGI: "${EG_ASGI:-1}"
+  EG_AUTO_MIGRATE: "0"
+  CHANNEL_LAYER: "${CHANNEL_LAYER:-redis}"
+  REDIS_URL: "${REDIS_URL:-redis://redis:6379/0}"
+  CELERY_EAGER: "${CELERY_EAGER:-0}"
+  CELERY_CONCURRENCY: "${CELERY_CONCURRENCY:-2}"
+  CORS_ALLOWED_ORIGINS: "${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000}"
+  CSRF_TRUSTED_ORIGINS: "${CSRF_TRUSTED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000}"
+  TRUSTED_PROXY_COUNT: "${TRUSTED_PROXY_COUNT:-0}"
+  AUTH_THROTTLE_RATE: "${AUTH_THROTTLE_RATE:-1000/min}"
+  MONITORING_RETENTION_DAYS: "${MONITORING_RETENTION_DAYS:-180}"
+  SNAPSHOT_STORAGE: "${SNAPSHOT_STORAGE:-local}"
+  SNAPSHOT_S3_BUCKET: "${SNAPSHOT_S3_BUCKET:-}"
+  SNAPSHOT_S3_ENDPOINT: "${SNAPSHOT_S3_ENDPOINT:-}"
+  SNAPSHOT_S3_REGION: "${SNAPSHOT_S3_REGION:-}"
+  SNAPSHOT_INTERVAL_SECONDS: "${SNAPSHOT_INTERVAL_SECONDS:-90}"
+
 services:
+  # Full stack: Postgres + Redis + Celery. Needs ~1 GB RAM or more.
+  # On a 512 MB plan use docker-compose.host.yml (single container, SQLite).
   db:
-    image: postgres:16
-    env_file: .env
-    volumes: [pgdata:/var/lib/postgresql/data]
+    image: postgres:16-alpine
+    shm_size: 128mb
+    command: ["postgres", "-c", "max_connections=40", "-c", "shared_buffers=48MB", "-c", "work_mem=2MB", "-c", "maintenance_work_mem=32MB"]
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB:-examguard}"
+      POSTGRES_USER: "${POSTGRES_USER:-examguard}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-examguard}"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
-      retries: 10
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    restart: unless-stopped
+
   redis:
-    image: redis:7
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
-      retries: 10
-  backend:
-    build: ./backend
-    env_file: .env
-    ports: ["8000:8000"]
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  web:
+    build: .
+    command: sh docker/entrypoint.sh
+    environment: *app-environment
+    ports:
+      - "8000:8000"
+    volumes:
+      - snapshot_data:/app/media
     depends_on:
-      db: {condition: service_healthy}
-      redis: {condition: service_healthy}
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/health/', timeout=3)\""]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
   worker:
-    build: ./backend
-    env_file: .env
-    command: celery -A config worker -B -l info
+    build: .
+    # Only needed when CELERY_EAGER=0; the small-host profile runs tasks eagerly.
+    command: sh docker/start-worker.sh
+    environment: *app-environment
     depends_on:
-      db: {condition: service_healthy}
-      redis: {condition: service_healthy}
-  frontend:
-    image: node:22
-    working_dir: /app
-    volumes: ["./frontend:/app"]
-    command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
-    environment:
-      VITE_API_PROXY: http://backend:8000
-    ports: ["5173:5173"]
-    depends_on: [backend]
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  beat:
+    build: .
+    command: sh docker/start-beat.sh
+    environment: *app-environment
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
 volumes:
-  pgdata:
+  postgres_data:
+  snapshot_data:
