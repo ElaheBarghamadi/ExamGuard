@@ -79,3 +79,31 @@ def test_instructor_has_a_live_wall_and_a_single_student_view():
     assert "live-snapshots/" in source
     assert "live-wall" in source and "live-wall" in css
     assert "watchLive" in source and "live-watch-modal" in css
+
+
+def test_calendar_module_ships_a_jalali_calendar():
+    from pathlib import Path
+
+    source = Path(finders.find("ui/js/jalali.js")).read_text(encoding="utf-8")
+    html = Client().get("/").content.decode()
+
+    assert "ui/js/jalali.js" in html, "the calendar must load before app.js"
+    assert html.index("ui/js/jalali.js") < html.index("ui/js/app.js")
+    for name in ("monthGrid", "toJalali", "toGregorian", "isLeapYear", "monthLength", "format"):
+        assert name in source
+    # Persian month names, not transliterations
+    assert "فروردین" in source and "اسفند" in source
+
+
+def test_calendar_and_statistics_pages_are_wired_in_the_ui():
+    from pathlib import Path
+
+    source = Path(finders.find("ui/js/app.js")).read_text(encoding="utf-8")
+    css = Path(finders.find("ui/css/app.css")).read_text(encoding="utf-8")
+
+    assert "/instructor/calendar/" in source
+    assert "/instructor/statistics/" in source
+    assert 'case "calendar"' in source and 'case "stats"' in source
+    assert "calendar-grid" in source and "calendar-grid" in css
+    assert "calendar-day" in css and "calendar-agenda" in css
+    assert "spark" in css and "month-bars" in css

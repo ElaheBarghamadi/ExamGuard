@@ -15,6 +15,8 @@
     serverOffset: 0,
     timer: null,
     monitorTimer: null,
+    calendar: null,
+    statsDays: 30,
     saveTimer: null,
     saveSequence: 0,
     lastFocused: null,
@@ -179,9 +181,16 @@
     if (!value) return "—";
     const d = new Date(value);
     if (Number.isNaN(d.getTime())) return "—";
-    return new Intl.DateTimeFormat("fa-IR", withTime
-      ? { dateStyle: "medium", timeStyle: "short" }
-      : { dateStyle: "medium" }).format(d);
+    const J = window.Jalali;
+    if (!J) {
+      return new Intl.DateTimeFormat("fa-IR", withTime
+        ? { dateStyle: "medium", timeStyle: "short" }
+        : { dateStyle: "medium" }).format(d);
+    }
+    const day = J.format(d, "long");
+    if (!withTime) return day;
+    const time = new Intl.DateTimeFormat("fa-IR", { hour: "2-digit", minute: "2-digit" }).format(d);
+    return `${day} · ${time}`;
   }
 
   function timeAgo(value) {
@@ -425,6 +434,8 @@
       exams: "آزمون‌ها",
       attempts: "تلاش‌های من",
       monitor: "پایش زنده",
+      calendar: "تقویم",
+      stats: "آمار",
       reports: "گزارش‌ها",
       report: "گزارش شرکت‌کننده",
       settings: "تنظیمات",
@@ -456,6 +467,8 @@
           }
           break;
         case "monitor": if (requireUser()) await renderMonitor(route.id); break;
+        case "calendar": if (requireUser()) await renderCalendarPage(); break;
+        case "stats": if (requireUser()) await renderStatistics(); break;
         case "reports": if (requireUser()) await renderReports(); break;
         case "report": if (requireUser()) await renderReport(route.id); break;
         case "settings": if (requireUser()) renderSettings(); break;
@@ -723,6 +736,8 @@
         { href: "#/dashboard", icon: "home", label: "داشبورد", key: "dashboard" },
         { href: "#/exams", icon: "book", label: "آزمون‌ها", key: "exams" },
         { href: "#/monitor", icon: "activity", label: "پایش زنده", key: "monitor" },
+        { href: "#/calendar", icon: "calendar", label: "تقویم", key: "calendar" },
+        { href: "#/stats", icon: "trending", label: "آمار", key: "stats" },
         { href: "#/reports", icon: "chart", label: "گزارش‌ها", key: "reports" },
       ];
       if (state.user?.role === "admin" && !state.demo) items.push({ href: "#/users", icon: "users", label: "کاربران", key: "users" });
@@ -790,7 +805,7 @@
       info: ["var(--info-soft)", "var(--info)"],
     };
     const [soft, fg] = colors[color] || colors.primary;
-    return `<article class="stat-card"><div class="stat-top"><span class="stat-icon" style="--stat-soft:${soft};--stat-color:${fg}">${icon(iconName)}</span>${trend ? `<span class="stat-trend">${icon("trending")} ${trend}</span>` : ""}</div><strong class="stat-value">${value}</strong><span class="stat-label">${label}</span></article>`;
+    return `<article class="stat-card"><div class="stat-top"><span class="stat-icon" style="--stat-soft:${soft};--stat-color:${fg}">${icon(iconName)}</span>${trend ? `<span class="stat-trend">${icon("trending")} ${trend}</span>` : ""}</div><div class="stat-body"><strong class="stat-value">${value}</strong><span class="stat-label">${label}</span></div></article>`;
   }
 
   function examCard(exam, role = "student") {
@@ -875,6 +890,9 @@
             ${statCard({ label: "در حال انجام", value: num(dashboard.attempts.in_progress), iconName: "activity", color: "info" })}
             ${statCard({ label: "نیازمند تصحیح", value: num(dashboard.attempts.needs_grading), iconName: "edit", color: "warning" })}
           </section>
+          <div class="dashboard-grid dashboard-grid-cal">
+            <div id="calendar-holder">${calendarMarkup()}</div>
+          </div>
           <div class="dashboard-grid">
             <section class="card card-pad">
               <div class="panel-head"><div><h3 class="panel-title">آزمون‌های اخیر</h3><p class="panel-subtitle">مدیریت و انتشار آزمون‌ها</p></div><a class="btn btn-ghost btn-sm" href="#/exams">همه آزمون‌ها ${icon("arrowLeft")}</a></div>
@@ -886,9 +904,311 @@
             </aside>
           </div>`;
         app.innerHTML = renderShell(content, "dashboard", "داشبورد", "نمای کلی فعالیت‌ها");
+        calendarLoad({ silent: true });
       }
     } catch (error) {
       app.innerHTML = renderShell(errorState(error), "dashboard", "داشبورد");
+    }
+  }
+
+  /* ------------------------------------------------------------------ calendar */
+
+  const jalali = () => window.Jalali || null;
+
+  function jalaliDate(value, style = "long") {
+    const J = jalali();
+    if (J && value) return J.format(value, style);
+    return date(value, false);
+  }
+
+  function calendarState() {
+    if (!state.calendar) {
+      const J = jalali();
+      const now = J ? J.today() : null;
+      state.calendar = {
+        jy: now?.jy || 1404,
+        jm: now?.jm || 1,
+        selected: now ? J.toISO(now.jy, now.jm, now.jd) : null,
+        events: [],
+        agenda: null,
+        loading: false,
+        error: "",
+      };
+    }
+    return state.calendar;
+  }
+
+  async function calendarLoad({ silent = false } = {}) {
+    const J = jalali();
+    const cal = calendarState();
+    if (!J) return;
+    const range = J.monthRange(cal.jy, cal.jm);
+    if (!silent) cal.loading = true;
+    try {
+      const data = await api(`/instructor/calendar/?start=${range.first}&end=${range.last}&day=${cal.selected || ""}`);
+      cal.events = data.events || [];
+      cal.agenda = data.agenda || null;
+      cal.error = "";
+    } catch (error) {
+      cal.error = error.message || "دریافت تقویم انجام نشد.";
+    } finally {
+      cal.loading = false;
+    }
+    paintCalendar();
+  }
+
+  function eventsByDay() {
+    const map = new Map();
+    const J = jalali();
+    if (!J) return map;
+    for (const event of calendarState().events) {
+      for (const key of [event.start_day, event.end_day]) {
+        if (!key) continue;
+        if (!map.has(key)) map.set(key, []);
+        if (!map.get(key).some((e) => e.id === event.id)) map.get(key).push(event);
+      }
+    }
+    return map;
+  }
+
+  function calendarMarkup() {
+    const J = jalali();
+    const cal = calendarState();
+    if (!J) return emptyState("calendar", "تقویم در دسترس نیست", "مرورگر شما تقویم شمسی را پشتیبانی نمی‌کند.");
+    const weeks = J.monthGrid(cal.jy, cal.jm);
+    const todayISO = J.toISO(...Object.values(J.today()).slice(0, 3));
+    const map = eventsByDay();
+    const monthEvents = cal.events.filter((e) => e.state === "live" || e.state === "scheduled").length;
+    const loading = cal.loading ? '<span class="calendar-loading">در حال بارگذاری…</span>' : "";
+    return `<section class="card card-pad calendar-card" id="calendar-card">
+      <div class="calendar-head">
+        <div>
+          <h3 class="panel-title">${icon("calendar")} تقویم آزمون‌ها</h3>
+          <p class="panel-subtitle">${num(cal.events.length)} رخداد در ${J.months[cal.jm - 1]} · ${num(monthEvents)} آزمون پیش‌رو یا در حال اجرا ${loading}</p>
+        </div>
+        <div class="calendar-nav">
+          <button class="icon-btn" data-action="cal-prev" aria-label="ماه قبل">${icon("chevronRight")}</button>
+          <button class="calendar-title" data-action="cal-today" title="برو به امروز"><strong>${J.months[cal.jm - 1]}</strong><span>${J.faDigits(cal.jy)}</span></button>
+          <button class="icon-btn" data-action="cal-next" aria-label="ماه بعد">${icon("chevronLeft")}</button>
+        </div>
+      </div>
+      ${cal.error ? `<p class="calendar-error">${esc(cal.error)}</p>` : ""}
+      <div class="calendar-weekdays">${J.weekdaysShort.map((d, i) => `<span class="${i === 6 ? "is-holiday" : ""}">${d}</span>`).join("")}</div>
+      <div class="calendar-grid">
+        ${weeks.map((week) => week.map((cell) => {
+          if (!cell) return '<span class="calendar-day is-empty"></span>';
+          const iso = J.toISO(cell.jy, cell.jm, cell.jd);
+          const dayEvents = map.get(iso) || [];
+          const live = dayEvents.some((e) => e.state === "live");
+          const scheduled = dayEvents.some((e) => e.state === "scheduled");
+          const classes = [
+            "calendar-day",
+            cell.weekday === 6 ? "is-holiday" : "",
+            iso === todayISO ? "is-today" : "",
+            iso === cal.selected ? "is-selected" : "",
+            dayEvents.length ? "has-events" : "",
+            live ? "is-live" : scheduled ? "is-scheduled" : "",
+          ].filter(Boolean).join(" ");
+          return `<button class="${classes}" data-action="cal-select" data-day="${iso}" aria-label="${J.format(iso, "weekday")}" ${iso === cal.selected ? 'aria-current="date"' : ""}>
+            <span class="calendar-day-num">${J.faDigits(cell.jd)}</span>
+            ${dayEvents.length ? `<span class="calendar-dots">${dayEvents.slice(0, 3).map((e) => `<i class="dot-${e.state}"></i>`).join("")}</span>` : ""}
+          </button>`;
+        }).join("")).join("")}
+      </div>
+      <div class="calendar-legend">
+        <span><i class="dot-live"></i> در حال اجرا</span>
+        <span><i class="dot-scheduled"></i> زمان‌بندی‌شده</span>
+        <span><i class="dot-finished"></i> برگزارشده</span>
+        <span><i class="dot-open"></i> منتشرشده / آزاد</span>
+      </div>
+      ${renderAgenda()}
+    </section>`;
+  }
+
+  function renderAgenda() {
+    const J = jalali();
+    const cal = calendarState();
+    if (!J || !cal.selected) return "";
+    const agenda = cal.agenda && cal.agenda.day === cal.selected ? cal.agenda : null;
+    const items = agenda?.items || [];
+    const dayEvents = (eventsByDay().get(cal.selected) || []);
+    const list = items.length
+      ? items.map((item) => `<li><time>${esc(new Date(item.at).toLocaleTimeString("fa-IR", { hour: "2-digit", minute: "2-digit" }))}</time><span class="agenda-label">${esc(item.label)}</span><a href="#/exams/${item.id}" class="agenda-title">${esc(item.title)}</a>${statusBadge(item.status)}</li>`).join("")
+      : "";
+    const fallback = !items.length && dayEvents.length
+      ? dayEvents.map((e) => `<li><span class="agenda-label">${e.state === "live" ? "در حال اجرا" : e.state === "scheduled" ? "زمان‌بندی‌شده" : "برگزارشده"}</span><a href="#/exams/${e.id}" class="agenda-title">${esc(e.title)}</a>${statusBadge(e.status)}</li>`).join("")
+      : "";
+    return `<div class="calendar-agenda">
+      <div class="calendar-agenda-head"><strong>${J.format(cal.selected, "weekday")}</strong>${agenda?.attempts_started ? `<span class="muted">${num(agenda.attempts_started)} شروع آزمون در این روز</span>` : ""}</div>
+      ${items.length || fallback ? `<ul>${list || fallback}</ul>` : `<p class="muted calendar-empty">در این روز آزمونی شروع یا تمام نمی‌شود. با انتخاب یک آزمون می‌توانید زمان آن را تنظیم کنید.</p>`}
+    </div>`;
+  }
+
+  function paintCalendar() {
+    const holder = document.getElementById("calendar-holder");
+    if (!holder) return;
+    holder.innerHTML = calendarMarkup();
+  }
+
+  async function calendarShift(delta) {
+    const J = jalali();
+    const cal = calendarState();
+    const next = J.addMonths(cal.jy, cal.jm, delta);
+    cal.jy = next.jy;
+    cal.jm = next.jm;
+    paintCalendar();
+    await calendarLoad({ silent: true });
+  }
+
+  async function calendarSelect(iso) {
+    const cal = calendarState();
+    cal.selected = iso;
+    paintCalendar();
+    await calendarLoad({ silent: true });
+  }
+
+  async function calendarToday() {
+    const J = jalali();
+    const now = J.today();
+    const cal = calendarState();
+    cal.jy = now.jy;
+    cal.jm = now.jm;
+    cal.selected = J.toISO(now.jy, now.jm, now.jd);
+    paintCalendar();
+    await calendarLoad({ silent: true });
+  }
+
+  function calendarPage() {
+    const cal = calendarState();
+    if (!state.calendar || cal.events.length === 0) {
+      const J = jalali();
+      const now = J ? J.today() : null;
+      if (J) {
+        state.calendar = {
+          jy: state.calendar?.jy || now.jy,
+          jm: state.calendar?.jm || now.jm,
+          selected: state.calendar?.selected || J.toISO(now.jy, now.jm, now.jd),
+          events: state.calendar?.events || [],
+          agenda: state.calendar?.agenda || null,
+          loading: true,
+          error: "",
+        };
+      }
+    }
+    return `<div id="calendar-holder">${calendarMarkup()}</div>`;
+  }
+
+  /* ------------------------------------------------------------------ statistics */
+
+  async function renderStatistics() {
+    if (state.demo) {
+      renderDemoDashboard();
+      return;
+    }
+    const days = state.statsDays || 30;
+    app.innerHTML = loadingShell("stats", "آمار");
+    try {
+      const data = await api(`/instructor/statistics/?days=${days}`);
+      const st = data.stats || {};
+      const attempts = st.attempts || {};
+      const monitoring = st.monitoring || {};
+      const participants = st.participants || {};
+      const trendPoints = data.trend?.points || [];
+      const trendMax = Math.max(1, data.trend?.max || 1);
+      const monthly = data.monthly || [];
+      const monthMax = Math.max(1, ...monthly.map((m) => m.total || 0));
+      const J = jalali();
+      const pct = (value) => (value === null || value === undefined ? "—" : `${num(value)}٪`);
+
+      // Sparkline path (no library): 14–30 daily buckets scaled into a 100×36 box.
+      const spark = trendPoints.length
+        ? trendPoints.map((point, index) => {
+            const x = trendPoints.length === 1 ? 50 : (index / (trendPoints.length - 1)) * 100;
+            const y = 36 - (point.count / trendMax) * 32;
+            return `${x.toFixed(1)},${y.toFixed(1)}`;
+          }).join(" ")
+        : "";
+
+      const content = `<div class="page-head"><div><h2>آمار و تحلیل</h2><p>نمای عددی از آزمون‌ها، شرکت‌کنندگان و پایش — بازهٔ ${num(days)} روز اخیر.</p></div>
+          <div class="segmented" role="group" aria-label="بازهٔ زمانی">
+            ${[7, 30, 90].map((d) => `<button class="segmented-btn ${d === days ? "active" : ""}" data-action="stats-range" data-days="${d}">${num(d)} روز</button>`).join("")}
+          </div>
+        </div>
+        <section class="stats-grid">
+          ${statCard({ label: "کل آزمون‌ها", value: num(st.exams?.total || 0), iconName: "book", color: "primary", trend: st.exams?.upcoming ? `${num(st.exams.upcoming)} پیش‌رو` : "" })}
+          ${statCard({ label: "شرکت‌کنندگان یکتا", value: num(participants.unique || 0), iconName: "users", color: "info", trend: participants.new_in_window ? `${num(participants.new_in_window)} تازه` : "" })}
+          ${statCard({ label: "تلاش‌های ثبت‌شده", value: num(attempts.finished || 0), iconName: "clipboard", color: "success" })}
+          ${statCard({ label: "میانگین درصد نمره", value: pct(attempts.average_percent), iconName: "chart", color: "warning" })}
+        </section>
+        <div class="stats-layout">
+          <section class="card card-pad stat-chart-card">
+            <div class="panel-head"><div><h3 class="panel-title">روند شروع آزمون‌ها</h3><p class="panel-subtitle">${num(data.trend?.total || 0)} شروع در این بازه · اوج روزانه ${num(trendMax)}</p></div>${badge(J ? `${J.months[J.today().jm - 1]} ${J.faDigits(J.today().jy)}` : "", "badge-info")}</div>
+            ${trendPoints.length ? `<div class="spark-wrap">
+              <svg class="spark" viewBox="0 0 100 36" preserveAspectRatio="none" role="img" aria-label="نمودار شروع آزمون‌ها">
+                <defs><linearGradient id="sparkFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--primary)" stop-opacity="0.45"/><stop offset="100%" stop-color="var(--primary)" stop-opacity="0"/></linearGradient></defs>
+                <polyline points="0,36 ${spark} 100,36" fill="url(#sparkFill)" stroke="none"/>
+                <polyline points="${spark}" fill="none" stroke="var(--primary)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <div class="spark-axis">${trendPoints.filter((_, i) => i % Math.ceil(trendPoints.length / 6) === 0).map((point) => `<span>${J ? J.format(point.date, "day") : point.date}</span>`).join("")}</div>
+            </div>` : `<p class="muted">در این بازه آزمونی شروع نشده است.</p>`}
+          </section>
+          <section class="card card-pad">
+            <div class="panel-head"><div><h3 class="panel-title">نتیجه و کیفیت</h3><p class="panel-subtitle">از تلاش‌های ثبت‌شده</p></div></div>
+            <div class="gauge-list">
+              ${gaugeRow("نرخ قبولی", attempts.pass_rate, "var(--success)")}
+              ${gaugeRow("میانگین نمره", attempts.average_percent, "var(--primary)")}
+              ${gaugeRow("نیازمند تصحیح", attempts.finished ? Math.round((attempts.needs_grading / Math.max(1, attempts.finished)) * 100) : null, "var(--warning)")}
+            </div>
+          </section>
+          <section class="card card-pad">
+            <div class="panel-head"><div><h3 class="panel-title">پایش و سلامت آزمون</h3><p class="panel-subtitle">سیگنال‌های ثبت‌شدهٔ دستگاه دانشجو</p></div><a class="btn btn-ghost btn-sm" href="#/reports">گزارش‌ها ${icon("arrowLeft")}</a></div>
+            <div class="mini-stats">
+              ${miniStat("activity", "رویدادها", monitoring.events, "info")}
+              ${miniStat("alert", "رویداد مهم", monitoring.high_severity_events, "danger")}
+              ${miniStat("camera", "تصاویر دوربین", monitoring.snapshots, "primary")}
+              ${miniStat("user", "خروج از کادر", monitoring.presence_pauses, "warning")}
+            </div>
+          </section>
+          <section class="card card-pad">
+            <div class="panel-head"><div><h3 class="panel-title">شش ماه گذشته</h3><p class="panel-subtitle">تعداد تلاش‌ها و میانگین نمره در هر ماه</p></div></div>
+            <div class="month-bars">
+              ${monthly.map((m) => `<div class="month-col">
+                <span class="month-value">${num(m.total)}</span>
+                <i class="month-bar" style="height:${Math.max(6, (m.total / monthMax) * 100)}%"></i>
+                <span class="month-label">${J ? J.format(m.month + "-01", "month") : m.month}</span>
+                <small class="month-avg">${m.average_percent === null ? "—" : `${num(m.average_percent)}٪`}</small>
+              </div>`).join("")}
+            </div>
+          </section>
+        </div>`;
+      app.innerHTML = renderShell(content, "stats", "آمار");
+    } catch (error) {
+      app.innerHTML = renderShell(errorState(error), "stats", "آمار");
+    }
+  }
+
+  function gaugeRow(label, percent, color) {
+    const value = percent === null || percent === undefined ? null : Math.max(0, Math.min(100, Number(percent)));
+    return `<div class="gauge-row"><div class="gauge-head"><span>${label}</span><strong>${value === null ? "—" : `${num(Math.round(value))}٪`}</strong></div><div class="gauge-track"><i style="width:${value ?? 0}%;background:${color}"></i></div></div>`;
+  }
+
+  function miniStat(iconName, label, value, color) {
+    return `<div class="mini-stat mini-stat-${color}"><span class="mini-stat-icon">${icon(iconName)}</span><div><strong>${num(value || 0)}</strong><small>${label}</small></div></div>`;
+  }
+
+  async function renderCalendarPage() {
+    if (state.demo) {
+      renderDemoDashboard();
+      return;
+    }
+    app.innerHTML = loadingShell("calendar", "تقویم");
+    try {
+      await calendarLoad();
+      const content = `<div class="page-head"><div><h2>تقویم آزمون‌ها</h2><p>همهٔ آزمون‌ها روی تقویم شمسی؛ روز را انتخاب کنید تا برنامهٔ همان روز را ببینید.</p></div><button class="btn btn-primary" data-action="create-exam">${icon("plus")} آزمون جدید</button></div>
+        ${calendarPage()}`;
+      app.innerHTML = renderShell(content, "calendar", "تقویم");
+    } catch (error) {
+      app.innerHTML = renderShell(errorState(error), "calendar", "تقویم");
     }
   }
 
@@ -2206,6 +2526,17 @@
       if (attemptId) watchLive(attemptId, name, target.dataset.exam || state.monitorExamId);
     } else if (action === "close-live-watch") {
       closeLiveWatch();
+    } else if (action === "cal-prev") {
+      await calendarShift(-1);
+    } else if (action === "cal-next") {
+      await calendarShift(1);
+    } else if (action === "cal-today") {
+      await calendarToday();
+    } else if (action === "cal-select") {
+      await calendarSelect(target.dataset.day);
+    } else if (action === "stats-range") {
+      state.statsDays = Number(target.dataset.days) || 30;
+      await renderStatistics();
     } else if (action === "proctor-expand") {
       toggleProctorExpand();
     } else if (action === "proctor-reconnect") {
