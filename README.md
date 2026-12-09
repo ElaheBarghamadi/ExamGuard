@@ -245,6 +245,20 @@ ExamGuard/
 └── requirements.txt
 ```
 
+## مستندات فنی
+
+طراحی و سیاست‌های سامانه در پوشهٔ `docs/` است (این فایل‌ها از نسخهٔ اولیهٔ پروژه
+آمده‌اند و همان معماری فعلی را توضیح می‌دهند):
+
+| فایل | موضوع |
+|---|---|
+| `docs/ARCHITECTURE.md` | معماری کلی، مدل داده، نقش‌ها، جریان احراز هویت |
+| `docs/MONITORING.md` | جریان رویدادهای پایش، WebSocket و fallback به REST |
+| `docs/RISK_AND_NETWORK.md` | موتور ریسک، تحلیل رفتاری و هوش شبکه |
+| `docs/PRIVACY.md` | چه داده‌ای جمع می‌شود، چه چیزی نه، مدت نگهداری |
+| `docs/SECURITY.md` | وضعیت امنیتی و شکاف‌های شناخته‌شده پیش از Production |
+| `DEPLOY_WEBLINES.md` | دیپلوی روی Weblines (WSGI و Docker) |
+
 ## رفع خطاهای رایج
 
 ### اجرای بدون Environment
