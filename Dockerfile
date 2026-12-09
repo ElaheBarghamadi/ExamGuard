@@ -24,6 +24,8 @@ RUN pip install -r requirements.txt
 
 COPY . .
 
+RUN chmod +x docker/*.sh
+
 # Writable, volume-backed locations (see the compose files).
 RUN mkdir -p /app/data /app/media /app/staticfiles \
     && DJANGO_SECRET_KEY=build-only EG_STATIC_MANIFEST=1 \

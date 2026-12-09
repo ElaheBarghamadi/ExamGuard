@@ -77,6 +77,41 @@ SNAPSHOT_STORAGE=local
 > این‌ها هنگام انتشار دوباره پاک نمی‌شوند، پس داده‌ها می‌مانند. **حواستان باشد اگر
 > volume را از پنل حذف کنید، دیتابیس هم می‌رود.**
 
+### اگر لاگ کانتینر `web` خالی است
+
+یعنی کانتینر **قبل از اجرای پایتون** متوقف شده؛ این تقریباً همیشه کمبود حافظه (OOM)
+است، نه خطای کد. سه چیز را چک کنید:
+
+1. **`worker` با `concurrency: 24`** — روی هاست مشترک به تعداد هسته‌های هاست، ۲۴ پروسهٔ
+   پایتون بالا می‌آورد و پیش از `web` رم را می‌خورد. الان سقف آن `2` است
+   (`CELERY_CONCURRENCY`).
+2. **Postgres** — با `shared_buffers=128MB` (پیش‌فرض) به‌تنهایی حدود ۲۰۰ مگ می‌گرفت.
+   الان `48MB` و `max_connections=40` است.
+3. **Redis** — بدون `maxmemory` بی‌حد رشد می‌کرد. الان `64MB` با سیاست `allkeys-lru` و
+   بدون ذخیره روی دیسک.
+
+همچنین `web` الان یک `healthcheck` واقعی روی `/health/` دارد و اسکریپت
+`docker/entrypoint.sh` هر مرحله را لاگ می‌کند:
+
+```
+[web] 13:27:02 booting
+[web] uid=1000 python=Python 3.12.x
+[web] settings=config.settings debug=0 db=sqlite asgi=0
+[web] cgroup memory.max=536870912
+[web] running migrations...
+[web] starting server on 0.0.0.0:8000
+```
+
+اگر باز هم لاگ خالی بود، پلن را یک پله بالا ببرید (۰٫۵ هسته / ۱ گیگ) یا در همان پنل
+مقدار `WEB_CONCURRENCY=1` و `WEB_THREADS=2` را ست کنید.
+
+### سازگاری با نسخهٔ اصلی Compose
+
+فایل `docker-compose.yml` هم اصلاح شد و دیگر روی هاست کوچک به‌طور خاموش نمی‌میرد:
+`worker` با concurrency محدود، Redis با سقف حافظه، Postgres سبک‌تر، و `web` با
+healthcheck روی `/health/`. یعنی هر دو مسیر (پنج‌کانتینری و تک‌کانتینری) از یک
+entrypoint لاگ‌دار استفاده می‌کنند.
+
 ### اگر بعداً پلن بزرگ‌تر گرفتید
 
 همان `docker-compose.yml` اصلی + `EG_ASGI=1` و `CHANNEL_LAYER=redis` را استفاده کنید

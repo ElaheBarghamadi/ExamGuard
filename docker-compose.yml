@@ -14,6 +14,7 @@ x-app-environment: &app-environment
   CHANNEL_LAYER: "${CHANNEL_LAYER:-redis}"
   REDIS_URL: "${REDIS_URL:-redis://redis:6379/0}"
   CELERY_EAGER: "${CELERY_EAGER:-0}"
+  CELERY_CONCURRENCY: "${CELERY_CONCURRENCY:-2}"
   CORS_ALLOWED_ORIGINS: "${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000}"
   CSRF_TRUSTED_ORIGINS: "${CSRF_TRUSTED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000}"
   TRUSTED_PROXY_COUNT: "${TRUSTED_PROXY_COUNT:-0}"
@@ -31,7 +32,7 @@ services:
   db:
     image: postgres:16-alpine
     shm_size: 128mb
-    command: ["postgres", "-c", "max_connections=50", "-c", "shared_buffers=64MB"]
+    command: ["postgres", "-c", "max_connections=40", "-c", "shared_buffers=48MB", "-c", "work_mem=2MB", "-c", "maintenance_work_mem=32MB"]
     environment:
       POSTGRES_DB: "${POSTGRES_DB:-examguard}"
       POSTGRES_USER: "${POSTGRES_USER:-examguard}"
@@ -48,6 +49,7 @@ services:
 
   redis:
     image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -57,7 +59,7 @@ services:
 
   web:
     build: .
-    command: sh -c "python manage.py migrate --noinput && python manage.py collectstatic --noinput && daphne -b 0.0.0.0 -p 8000 config.asgi:application"
+    command: sh docker/entrypoint.sh
     environment: *app-environment
     ports:
       - "8000:8000"
@@ -69,11 +71,17 @@ services:
       redis:
         condition: service_healthy
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/health/', timeout=3)\""]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
 
   worker:
     build: .
     # Only needed when CELERY_EAGER=0; the small-host profile runs tasks eagerly.
-    command: celery -A config worker --loglevel=info
+    command: sh docker/start-worker.sh
     environment: *app-environment
     depends_on:
       db:
@@ -84,7 +92,7 @@ services:
 
   beat:
     build: .
-    command: celery -A config beat --loglevel=info
+    command: sh docker/start-beat.sh
     environment: *app-environment
     depends_on:
       db:
