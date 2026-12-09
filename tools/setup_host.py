@@ -4,7 +4,9 @@ Run after deploy:
     python manage.py shell < tools/setup_host.py
 or  python tools/setup_host.py
 
-It only creates the admin user if it is missing; it never touches existing data.
+It never touches existing data. By default it also *keeps* an existing password,
+so re-running it (for example from ``tools/dev.py``) cannot lock you out; set
+``EG_ADMIN_KEEP_PASSWORD=0`` to force a password reset.
 """
 
 import os
@@ -21,6 +23,7 @@ from accounts.models import Role, User  # noqa: E402
 
 EMAIL = os.environ.get("EG_ADMIN_EMAIL", "elahebarghamady@gmail.com")
 PASSWORD = os.environ.get("EG_ADMIN_PASSWORD", "")
+KEEP_PASSWORD = os.environ.get("EG_ADMIN_KEEP_PASSWORD", "0") == "1"
 
 
 def main():
@@ -31,7 +34,8 @@ def main():
     if user is None:
         user = User(email=EMAIL, full_name="مدیر سامانه", role=Role.ADMIN)
     user.role = Role.ADMIN
-    user.set_password(PASSWORD)
+    if not (KEEP_PASSWORD and user.has_usable_password()):
+        user.set_password(PASSWORD)
     user.is_staff = True
     user.is_superuser = True
     user.save()

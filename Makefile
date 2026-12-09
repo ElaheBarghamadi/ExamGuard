@@ -1,12 +1,18 @@
 PYTHON ?= python
 
-.PHONY: install dev migrate superuser seed setup-host prod test check collectstatic docker-up docker-down docker-logs
+.PHONY: install run dev dev-server migrate superuser seed setup-host prod test check collectstatic docker-up docker-down docker-logs
 
 install:
 	$(PYTHON) -m pip install -r requirements.txt
 
-dev:
-	$(PYTHON) manage.py migrate
+# Zero-setup local run: creates .venv, installs, migrates, seeds, serves.
+run:
+	$(PYTHON) tools/dev.py
+
+dev: run
+
+# Django dev server only (assumes the environment is already prepared).
+dev-server:
 	$(PYTHON) manage.py runserver 0.0.0.0:8000
 
 migrate:

@@ -10,15 +10,69 @@
 - برای اجرای کامل Production: Docker و Docker Compose
 - برای اجرای سریع Development: هیچ سرویس خارجی لازم نیست
 
-## سریع‌ترین روش اجرا (Development)
+## اجرا روی سیستم خودتان (یک دستور)
 
-این حالت از **SQLite + Channel Layer حافظه‌ای + Celery Eager** استفاده می‌کند؛ بنابراین فقط یک Process لازم است. **هیچ متغیر محیطی یا فایل `.env` لازم نیست.**
+نیازی به Docker، PostgreSQL، Redis یا فایل `.env` نیست. فقط **Python 3.11+** لازم است.
 
 ### Linux / macOS
 
 ```bash
+./run.sh
+```
+
+### Windows
+
+روی فایل `run.bat` دوبار کلیک کنید (یا در PowerShell: `.\run.bat`).
+
+### هر سیستم، با پایتون مستقیم
+
+```bash
+python tools/dev.py
+```
+
+این اسکریپت (`tools/dev.py`) خودش به‌ترتیب:
+
+1. نسخهٔ پایتون را چک می‌کند (۳٫۱۱+)
+2. یک محیط مجازی در `.venv` می‌سازد (اگر نبود)
+3. `requirements.txt` را نصب می‌کند (فقط اگر چیزی کم باشد — نصب بار دوم چند ثانیه است)
+4. فایل `.env` محلی با `SECRET_KEY` تصادفی می‌نویسد (SQLite + Channel Layer حافظه‌ای + Celery Eager)
+5. `migrate` و `collectstatic` را اجرا می‌کند
+6. کاربران دمو و یک آزمون نمونه با پایش دوربین می‌سازد
+7. سرور را روی `http://127.0.0.1:8000` بالا می‌آورد
+
+پس از بالا آمدن:
+
+| آدرس | چه چیزی |
+|---|---|
+| `http://127.0.0.1:8000/` | خود برنامه |
+| `http://127.0.0.1:8000/health/` | سلامت سرویس → `{"status":"ok"}` |
+| `http://127.0.0.1:8000/api/docs/` | مستندات API |
+| `http://127.0.0.1:8000/admin/` | پنل مدیریت جنگو |
+
+| کاربر | ایمیل | رمز |
+|---|---|---|
+| مدرس | `teacher@examguard.ir` | `ExamGuard-2026!` |
+| دانشجو | `student@examguard.ir` | `ExamGuard-2026!` |
+| مدیر | `admin@examguard.ir` | `ExamGuard-2026!` |
+
+### گزینه‌های اسکریپت
+
+```bash
+python tools/dev.py --port 9000        # پورت دیگر
+python tools/dev.py --host 127.0.0.1   # فقط روی همین دستگاه
+python tools/dev.py --fresh            # دیتابیس محلی را پاک و از نو بساز
+python tools/dev.py --no-seed          # بدون داده دمو
+python tools/dev.py --no-serve         # فقط آماده‌سازی، بدون اجرای سرور
+python tools/dev.py --help
+```
+
+با `make` هم می‌شود: `make run`.
+
+### روش دستی (همان کارها، بدون اسکریپت)
+
+```bash
 python3 -m venv .venv
-source .venv/bin/activate
+source .venv/bin/activate          # Windows: .venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 
 python manage.py migrate
@@ -26,38 +80,19 @@ python manage.py createsuperuser
 python manage.py runserver
 ```
 
-سپس باز کنید:
+### اگر سایت بالا نیامد
 
-```text
-http://127.0.0.1:8000
-```
+| نشانه | علت و راه‌حل |
+|---|---|
+| `ModuleNotFoundError: No module named 'django'` | محیط مجازی فعال نیست: `source .venv/bin/activate` یا `.venv\Scripts\Activate.ps1` |
+| `Error: That port is already in use.` | پورت ۸۰۰۰ اشغال است: `python tools/dev.py --port 8001` |
+| `no such table: ...` | دیتابیس مهاجرت نشده: `python manage.py migrate` یا `python tools/dev.py --fresh` |
+| صفحه بالا می‌آید ولی استایل ندارد | `python manage.py collectstatic` و بعد ری‌استارت؛ در حالت `DEBUG=0` لازم است |
+| خطای `Performing system checks…` و بعد توقف | خودِ پیام خطا دقیقاً می‌گوید چه ماژول یا چه متغیری کم است؛ پیام را بفرستید |
+| دوربین باز نمی‌شود | مرورگر فقط روی `https://` یا `localhost` اجازهٔ دوربین می‌دهد؛ با `http://127.0.0.1:8000` کار می‌کند، با `http://192.168.x.x` نه |
+| روی ویندوز `python` پیدا نیست | پایتون را با گزینهٔ «Add python.exe to PATH» نصب کنید، یا از `py -3 tools\dev.py` استفاده کنید |
 
-### Windows PowerShell
-
-```powershell
-python -m venv .venv
-.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-
-python manage.py migrate
-python manage.py createsuperuser
-python manage.py runserver
-```
-
-### با Makefile
-
-اگر `make` نصب دارید:
-
-```bash
-make install
-make dev
-```
-
-ساخت ابرکاربر:
-
-```bash
-make superuser
-```
+برای گزارش کامل: `python tools/dev.py --no-serve` را اجرا کنید و خروجی را بفرستید؛ هر مرحله با `ok` یا `x` علامت خورده است.
 
 ## پایش زنده دوربین (Proctoring)
 
@@ -169,8 +204,10 @@ docker compose down
 | فایل | کاربرد | دیتابیس | Redis/Celery |
 |---|---|---|---|
 | `config/settings.py` | اجرای پیش‌فرض بدون Environment | SQLite | Memory + Eager |
-| `config/dev_settings.py` | تنظیمات صریح Development | SQLite | Memory + Eager |
-| `config/test_settings.py` | pytest و تست‌های خودکار | SQLite | Memory + Eager |
+| `config/test_settings.py` | pytest و تست‌های خودکار | SQLite (`:memory:`) | Memory + Eager |
+
+`config/settings.py` اگر فایل `.env` کنار `manage.py` باشد آن را می‌خواند (`config/env.py`)،
+ولی متغیرهای واقعی محیط همیشه اولویت دارند. `tools/dev.py` همین فایل را می‌سازد.
 
 برای Production باید Secret و Password امن قرار دهید و دیتابیس PostgreSQL و Redis را با متغیرهای محیطی فعال کنید؛ `.env.example` نمونهٔ مقادیر است.
 
@@ -180,7 +217,7 @@ docker compose down
 ExamGuard/
 ├── config/                 # تنظیمات، URL، ASGI و Celery
 │   ├── settings.py         # تنظیمات پیش‌فرض Zero-Config
-│   ├── dev_settings.py     # تنظیمات صریح Development
+│   ├── env.py              # خواندن اختیاری فایل .env
 │   └── test_settings.py    # تنظیمات تست
 ├── accounts/               # کاربران، نقش‌ها و احراز هویت
 ├── organizations/          # سازمان‌ها و سطح دسترسی
@@ -198,7 +235,10 @@ ExamGuard/
 │       ├── css/app.css     # کل استایل رابط
 │       └── js/proctor.js   # موتور پایش دستگاه دانشجو (دوربین، رویداد، چهره)
 ├── tests/                  # تست‌های Backend و UI
+├── tools/dev.py            # جیگزار اجرای محلی (venv + install + migrate + seed + serve)
 ├── tools/seed_demo.py      # ساخت آزمون نمونه با پایش دوربین
+├── tools/setup_host.py     # ساخت/بازنشانی کاربر مدیر
+├── run.sh / run.bat        # اجرای یک‌کلیکی (Linux/macOS و Windows)
 ├── docker-compose.yml
 ├── Dockerfile
 ├── Makefile

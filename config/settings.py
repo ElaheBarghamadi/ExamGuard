@@ -4,6 +4,12 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+# Optional .env next to manage.py. Real environment variables win, so this only
+# fills in what a local developer has not exported (see config/env.py).
+from config.env import load_dotenv  # noqa: E402
+
+load_dotenv()
+
 
 def env(name, default=None, required=False):
     value = os.environ.get(name, default)
