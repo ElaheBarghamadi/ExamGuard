@@ -1,6 +1,6 @@
 PYTHON ?= python
 
-.PHONY: install dev migrate superuser seed test check collectstatic docker-up docker-down docker-logs
+.PHONY: install dev migrate superuser seed setup-host prod test check collectstatic docker-up docker-down docker-logs
 
 install:
 	$(PYTHON) -m pip install -r requirements.txt
@@ -17,6 +17,14 @@ superuser:
 
 seed:
 	$(PYTHON) tools/seed_demo.py
+
+setup-host:
+	$(PYTHON) tools/setup_host.py
+
+prod:
+	$(PYTHON) manage.py migrate --noinput
+	$(PYTHON) manage.py collectstatic --noinput
+	gunicorn config.wsgi:application --bind 0.0.0.0:$${PORT:-8000} --workers 2 --threads 4 --timeout 120
 
 test:
 	$(PYTHON) -m pytest -q

@@ -22,8 +22,13 @@ SECRET_KEY = env("DJANGO_SECRET_KEY", "dev-only-secret-key-change-before-product
 DEBUG = env("DJANGO_DEBUG", "1") == "1"
 ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "*")
 
+# ASGI (Daphne/Channels) is optional: managed hosts that only run gunicorn + WSGI
+# can set EG_ASGI=0 and the project still starts (live WebSocket proctoring then
+# degrades to the REST fallback, which every client already supports).
+EG_ASGI = env("EG_ASGI", "1") == "1"
+
 INSTALLED_APPS = [
-    "daphne",
+    *(["daphne"] if EG_ASGI else []),
     "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",
@@ -74,7 +79,7 @@ TEMPLATES = [
     }
 ]
 WSGI_APPLICATION = "config.wsgi.application"
-ASGI_APPLICATION = "config.asgi.application"
+ASGI_APPLICATION = "config.asgi.application" if EG_ASGI else None
 
 # --- Database ---
 if env("DB_ENGINE", "sqlite") == "sqlite":
@@ -87,6 +92,7 @@ else:
             "USER": env("POSTGRES_USER", "examguard"),
             "PASSWORD": env("POSTGRES_PASSWORD", "examguard"),
             "HOST": env("POSTGRES_HOST", "localhost"),
+            "OPTIONS": {"connect_timeout": 5},
             "PORT": env("POSTGRES_PORT", "5432"),
             "CONN_MAX_AGE": 60,
         }
@@ -164,8 +170,16 @@ CSRF_COOKIE_SECURE = not DEBUG
 SESSION_COOKIE_HTTPONLY = True
 SECURE_SSL_REDIRECT = env("DJANGO_SSL_REDIRECT", "0") == "1"
 SECURE_CONTENT_TYPE_NOSNIFF = True
-X_FRAME_OPTIONS = "DENY"
+# SAMEORIGIN keeps clickjacking protection while still allowing the app to be
+# embedded by its own pages (and by same-origin previews). Set
+# EG_FRAME_OPTIONS=DENY to lock it down completely.
+X_FRAME_OPTIONS = env("EG_FRAME_OPTIONS", "SAMEORIGIN")
 SECURE_REFERRER_POLICY = "same-origin"
+# Behind a reverse proxy / managed platform the request arrives over plain HTTP
+# with X-Forwarded-Proto: https. Without this, Django thinks the site is insecure
+# and SECURE_SSL_REDIRECT would loop forever.
+if int(env("TRUSTED_PROXY_COUNT", "0")) > 0 or env("EG_BEHIND_PROXY", "0") == "1":
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 # --- i18n ---
 LANGUAGE_CODE = "fa"
@@ -175,11 +189,16 @@ USE_TZ = True
 
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
-staticfiles_backend = (
-    "django.contrib.staticfiles.storage.StaticFilesStorage"
-    if DEBUG
-    else "whitenoise.storage.CompressedManifestStaticFilesStorage"
-)
+# Manifest storage gives hashed, cache-busted asset names, but only works when
+# collectstatic has actually run (Dockerfile does that; some PaaS hosts do not).
+_static_manifest = (BASE_DIR / "staticfiles" / "staticfiles.json").exists()
+if DEBUG:
+    staticfiles_backend = "django.contrib.staticfiles.storage.StaticFilesStorage"
+elif _static_manifest:
+    staticfiles_backend = "whitenoise.storage.CompressedManifestStaticFilesStorage"
+else:
+    # No collectstatic output yet (fresh PaaS deploy): serve originals through WhiteNoise.
+    staticfiles_backend = "whitenoise.storage.CompressedStaticFilesStorage"
 STORAGES = {
     "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
     "staticfiles": {"BACKEND": staticfiles_backend},

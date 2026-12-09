@@ -182,7 +182,7 @@ class RequestSnapshotView(_InstructorExam):
         attempt_id = request.data.get("attempt_id")
         attempt = get_object_or_404(Attempt.objects.select_related("student"), pk=attempt_id, exam_id=pk)
         online = services.public_status(attempt.id)["connection"] == "online"
-        delivered = services.request_snapshot(attempt.id) and online
+        delivered = services.deliver_snapshot_request(attempt.id) and online
         record(request.user, "monitoring.snapshot_requested", request=request, target=attempt)
         return Response(
             {
@@ -192,6 +192,14 @@ class RequestSnapshotView(_InstructorExam):
             },
             status=200,
         )
+
+
+class PendingSnapshotRequestView(_StudentAttempt):
+    """Long-poll-free fallback for hosts without WebSockets: "should I take a frame?"."""
+
+    def get(self, request, pk):
+        attempt = self.attempt(request, pk)
+        return Response({"requested": services.take_snapshot_request(attempt.id)})
 
 
 class AttemptSnapshotsView(APIView):

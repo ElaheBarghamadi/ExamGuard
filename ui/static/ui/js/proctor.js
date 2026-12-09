@@ -53,6 +53,8 @@
     flushTimer: null,
     reconnectTimer: null,
     reconnectDelay: 1000,
+    socketFailures: 0,
+    socketDisabled: false,
     snapshotTimer: null,
     lastSnapshotAt: 0,
     eventsSent: 0,
@@ -72,6 +74,7 @@
       faces: session.faceCount,
       brightness: session.lastBrightness,
       socket: session.socketReady ? "online" : session.active ? "offline" : "off",
+      transport: session.socketDisabled ? "rest" : "websocket",
       queued: session.queue.length,
       events: session.eventsSent,
       snapshots: session.snapshotsSent,
@@ -170,7 +173,7 @@
   }
 
   async function connectSocket() {
-    if (!session.active || !session.ctx) return;
+    if (!session.active || !session.ctx || session.socketDisabled) return;
     try {
       const ticket = await restPost(`/attempts/${session.attemptId}/ws-ticket/`, {});
       if (!session.active) return;
@@ -208,9 +211,23 @@
           return;
         }
         if (event.code !== 4000) emit("CONNECTION_INTERRUPTED", { transport: "websocket", code: event.code }, 1, { force: true });
+        session.socketFailures += 1;
+        if (session.socketFailures >= 3) {
+          session.socketDisabled = true;
+          publish();
+          return;
+        }
         scheduleReconnect();
       });
     } catch (_) {
+      session.socketFailures += 1;
+      if (session.socketFailures >= 3) {
+        // Host without WebSocket support (WSGI-only): keep monitoring through REST.
+        session.socketDisabled = true;
+        emit("MONITORING_DEGRADED", { reason: "websocket_unavailable" }, 1, { force: true });
+        publish();
+        return;
+      }
       emit("MONITORING_DEGRADED", { reason: "ws_ticket_failed" });
       scheduleReconnect();
     }
@@ -223,6 +240,19 @@
       connectSocket();
     }, session.reconnectDelay);
     session.reconnectDelay = Math.min(15000, session.reconnectDelay * 1.7);
+  }
+
+  async function pollSnapshotRequests() {
+    if (!session.active || session.ctx?.monitoringMode !== "camera") return;
+    try {
+      const token = session.ctx?.getAccess?.() || "";
+      const response = await fetch(`/api/v1/attempts/${session.attemptId}/snapshot-request/`, {
+        headers: { Accept: "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      });
+      if (!response.ok) return;
+      const data = await response.json();
+      if (data.requested) captureSnapshot("request");
+    } catch (_) {}
   }
 
   /* ------------------------------------------------------------------ camera */
@@ -530,6 +560,8 @@
     session.lastSnapshotAt = 0;
     session.faceCount = null;
     session.lastBrightness = null;
+    session.socketFailures = 0;
+    session.socketDisabled = false;
     session.faceMissingSince = null;
     session.multiFaceSince = null;
     publish();
@@ -550,6 +582,7 @@
         session.socket.send(JSON.stringify({ type: "heartbeat", camera: session.cameraState, microphone: session.micState }));
       } else {
         flush();
+        if (session.socketDisabled) pollSnapshotRequests();
       }
     }, HEARTBEAT_MS);
     session.flushTimer = setInterval(flush, FLUSH_MS);

@@ -208,6 +208,19 @@ def attempt_group(attempt_id) -> str:
     return f"attempt_{attempt_id}"
 
 
+SNAPSHOT_REQUEST_TTL = 120
+
+
+def flag_snapshot_request(attempt_id) -> None:
+    """Mark "an instructor wants a frame now" so a WSGI-only host can deliver it by polling."""
+    cache.set(f"snapreq:{attempt_id}", time.time(), SNAPSHOT_REQUEST_TTL)
+
+
+def take_snapshot_request(attempt_id) -> bool:
+    """True once per instructor request (single-use), False otherwise."""
+    return bool(cache.delete(f"snapreq:{attempt_id}"))
+
+
 def request_snapshot(attempt_id, reason="instructor_request") -> bool:
     """Ask a connected examinee device for a fresh frame. False when it is not connected."""
     from .consumers import attempt_group as _group
@@ -217,6 +230,12 @@ def request_snapshot(attempt_id, reason="instructor_request") -> bool:
         return False
     async_to_sync(layer.group_send)(_group(attempt_id), {"type": "attempt.snapshot_request", "reason": reason})
     return True
+
+
+def deliver_snapshot_request(attempt_id) -> bool:
+    """Push over the socket when possible and always leave a polling flag behind."""
+    flag_snapshot_request(attempt_id)
+    return request_snapshot(attempt_id)
 
 
 # ---------- camera snapshots (evidence for human review) ----------

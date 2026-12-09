@@ -1415,7 +1415,7 @@
       <div class="proctor-chips">
         ${camera ? `<span class="proctor-chip ${camClass}">${icon("camera")} ${cameraState === "ok" ? "دوربین فعال" : cameraState === "denied" ? "دسترسی رد شد" : "دوربین قطع"}</span>
         <span class="proctor-chip ${status.faces > 1 ? "bad" : status.faces === 1 ? "ok" : ""}">${icon("user")} ${status.faces === null || status.faces === undefined ? "در حال تشخیص چهره" : status.faces === 1 ? "یک چهره در کادر" : status.faces === 0 ? "چهره‌ای دیده نمی‌شود" : `${num(status.faces)} چهره`}</span>` : ""}
-        <span class="proctor-chip ${socketOk ? "ok" : "warn"}">${icon("wifi")} ${socketOk ? "ارتباط زنده" : "اتصال مجدد"}</span>
+        <span class="proctor-chip ${socketOk ? "ok" : status.transport === "rest" ? "" : "warn"}">${icon("wifi")} ${socketOk ? "ارتباط زنده" : status.transport === "rest" ? "ارسال دوره‌ای" : "اتصال مجدد"}</span>
         <span class="proctor-chip ${attempt.audio_monitoring ? "ok" : ""}">${icon("mic")} ${attempt.audio_monitoring ? `صدا ${Math.round((status.audioLevel || 0) * 100)}٪` : "میکروفون خاموش"}</span>
       </div>
       ${camera ? `<div class="proctor-meter" aria-hidden="true"><i id="proctor-audio-meter" style="width:${Math.round((status.audioLevel || 0) * 100)}%"></i></div>` : ""}
