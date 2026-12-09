@@ -70,7 +70,7 @@ class CameraSnapshot(models.Model):
     exam = models.ForeignKey("exams.Exam", on_delete=models.CASCADE, related_name="snapshots")
     student = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
     image = models.FileField(upload_to=snapshot_upload_path)
-    trigger = models.CharField(max_length=20, default="interval")  # interval | event | request | consent
+    trigger = models.CharField(max_length=20, default="interval")  # interval | event | request | consent | live
     face_count = models.PositiveSmallIntegerField(null=True, blank=True)
     brightness = models.FloatField(null=True, blank=True)
     size_bytes = models.PositiveIntegerField(default=0)

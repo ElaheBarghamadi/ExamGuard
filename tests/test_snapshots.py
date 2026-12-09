@@ -197,9 +197,15 @@ def test_attempt_payload_advertises_the_snapshot_interval_only_for_camera_exams(
 
 
 def test_disclosure_version_mentions_camera_snapshots():
+    """The consent text version must move whenever what is collected changes.
+
+    v3 added periodic snapshots, v4 added the presence gate (the exam pauses when
+    the camera cannot see a face). If either behaviour changes again, bump it and
+    update this assertion so every student re-consents explicitly.
+    """
     from monitoring.disclosure import DISCLOSURE_VERSION
 
-    assert DISCLOSURE_VERSION.endswith("v3")
+    assert DISCLOSURE_VERSION == "2026-12-v4"
 
 
 def test_snapshot_upload_requires_a_logged_in_student():

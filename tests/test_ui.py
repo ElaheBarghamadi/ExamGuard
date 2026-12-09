@@ -47,3 +47,35 @@ def test_proctor_engine_is_shipped_and_wired():
     assert "snapshots/" in source
     assert "FaceDetector" in source
     assert "severity" not in source
+
+
+def test_presence_gate_is_shipped_in_the_student_ui():
+    """A hidden student must be stopped in the UI too (the server enforces it as well)."""
+    source = Path(finders.find("ui/js/app.js")).read_text(encoding="utf-8")
+    css = Path(finders.find("ui/css/app.css")).read_text(encoding="utf-8")
+
+    assert "presence-gate" in source
+    assert "presence-paused" in source and "presence-paused" in css
+    assert "data-action=\"presence-resume\"" in source
+    assert "پایش حضور" in source
+
+
+def test_proctor_engine_reports_presence_without_a_shape_detector():
+    """Firefox/Safari have no FaceDetector; the gate must still have a signal."""
+    source = Path(finders.find("ui/js/proctor.js")).read_text(encoding="utf-8")
+
+    assert "heuristic" in source
+    assert "sampleGrid" in source
+    assert "/presence/" in source
+    assert "presence/resume/" in source
+    # The pause decision itself must stay on the server.
+    assert "paused = " not in source.replace("const paused = ", "")
+
+
+def test_instructor_has_a_live_wall_and_a_single_student_view():
+    source = Path(finders.find("ui/js/app.js")).read_text(encoding="utf-8")
+    css = Path(finders.find("ui/css/app.css")).read_text(encoding="utf-8")
+
+    assert "live-snapshots/" in source
+    assert "live-wall" in source and "live-wall" in css
+    assert "watchLive" in source and "live-watch-modal" in css
